@@ -4,8 +4,8 @@
  * These are semantic FR/NFR regressions, not performance micro-benchmarks:
  * multi-line brief ownership, unknown-effort ordering, whole-vector config
  * fallback, controlled word stems, resumed-task provenance, and blind-off
- * subagent-return signals. The current implementation is expected to fail the
- * affected assertions until the corresponding minimal production fixes land.
+ * subagent-return signals. These assertions originally drove those minimal
+ * production fixes and now remain as permanent regression controls.
  */
 import './test-profile.mjs'
 import { test } from 'node:test'
@@ -107,24 +107,22 @@ test('the same brief text in different turns still contributes once per turn', (
 
 // ---- FR-017: unknown selectors have a strict, addressable total order --------
 
-test('all-unknown efforts form a strict total order for 1/2/3/4/5/6/8 entries', () => {
-  for (const count of [1, 2, 3, 4, 5, 6, 8]) {
+test('all-unknown efforts form a strict normalized order for arbitrary entry counts', () => {
+  for (const count of [1, 2, 3, 4, 5, 6, 8, 12, 20]) {
     const ids = Array.from({ length: count }, (_, index) => 'unknown-' + index)
     const { items, unknown } = normalizeEfforts(ids)
     assert.equal(items.length, count)
     assert.deepEqual(unknown, ids)
-    assert.equal(items[0].rank, count === 1 ? 4 : 1)
-    assert.equal(items[count - 1].rank, count === 1 ? 4 : 7)
-    for (let index = 1; index < items.length; index += 1) {
-      assert.ok(items[index].rank > items[index - 1].rank,
-        count + ' entries collide at ' + items[index - 1].id + '/' + items[index].id
-          + ' with rank ' + items[index].rank)
+    for (let index = 0; index < items.length; index += 1) {
+      assert.ok(Math.abs(items[index].rank - 6 * (index + 1) / count) < 1e-12)
+      if (index > 0) assert.ok(items[index].rank > items[index - 1].rank)
     }
+    assert.equal(items[count - 1].rank, 6)
   }
 })
 
 test('every unknown effort is exactly reachable by its own rank under every fallback', () => {
-  for (const count of [1, 2, 3, 4, 5, 6, 8]) {
+  for (const count of [1, 2, 3, 4, 5, 6, 8, 12, 20]) {
     const ids = Array.from({ length: count }, (_, index) => 'unknown-' + index)
     const { items } = normalizeEfforts(ids)
     for (const fallback of ['nearest-up', 'up', 'down']) {
@@ -139,9 +137,9 @@ test('known anchors, duplicate removal, reserved ids, and the allow-list stay in
   const levels = ['low', 'super', 'high', 'max', 'auto', 'low', 'super']
   const normalized = normalizeEfforts(levels)
   assert.deepEqual(normalized.items, [
-    { id: 'low', rank: 2 },
+    { id: 'low', rank: 1.5 },
     { id: 'super', rank: 3 },
-    { id: 'high', rank: 4 },
+    { id: 'high', rank: 4.5 },
     { id: 'max', rank: 6 },
   ])
   assert.deepEqual(normalized.unknown, ['super'])

@@ -468,9 +468,13 @@ test('a compaction checkpoint bumps +1 (snapshotEvents scan, engine-agnostic)', 
   assert.equal(sig.compaction, 1)
   const d = decideEffort(normalizePolicyConfig({}), sig)
   assert.equal(d.targetRank, 5, 'engineering +1 compaction -> xhigh')
-  // The lifecycle event fires too (kind variant also matches).
-  events.push({ type: 'compaction/end', data: { compactionId: 'k2' } })
+  // The current host compact-checkpoint marker is a first-class positive case.
+  events.push({ type: 'user/message', data: { source: { plugin: 'session', kind: 'compact-checkpoint', compactionId: 'k2' } } })
   sig = signals.collect(agent, { turn: 1, step: 4 })
+  assert.equal(sig.compaction, 1)
+  // Keep the legacy lifecycle event as a regression control too.
+  events.push({ type: 'compaction/end', data: { compactionId: 'k3' } })
+  sig = signals.collect(agent, { turn: 1, step: 5 })
   assert.equal(sig.compaction, 1)
 })
 
@@ -737,6 +741,25 @@ test('compaction scan reads only the suffix after the watermark', () => {
   events.push({ type: 'compaction/end', data: {} })
   assert.equal(signals.collect(agent, { turn: 1, step: 2 }).compaction, 1)
   assert.deepEqual(fromSeq, [0, 2], 'the second scan starts at the old log end')
+})
+
+test('compaction scan uses persistent session.seq rather than array length', () => {
+  const events = []
+  const fromSeq = []
+  let seq = 100
+  const agent = makeAgent([])
+  Object.defineProperty(agent.session, 'seq', { get: () => seq })
+  agent.session.snapshotEvents = (start = 0) => {
+    fromSeq.push(start)
+    return events.filter((event) => event.seq >= start && event.seq < seq)
+  }
+  const signals = makeSignals()
+  assert.equal(signals.collect(agent, { turn: 1, step: 1 }).compaction, 0)
+  events.push({ seq: 100, type: 'user/message', data: { source: { kind: 'compact-checkpoint' } } })
+  seq = 101
+  assert.equal(signals.collect(agent, { turn: 1, step: 2 }).compaction, 1)
+  assert.deepEqual(fromSeq, [0, 100],
+    'the initial resume scan is allowed; the next suffix starts at the durable offset, not events.length')
 })
 
 test('todoBump disabled then enabled does not replay completions from the off period', () => {

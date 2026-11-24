@@ -39,8 +39,12 @@ function makeHost(overrides = {}) {
     adapters: new Map(),
     async resolveModelInfo(provider, model) {
       // The catalog-blessed model always advertises levels (inherited).
+      // Three non-off levels (positional ranks 2/4/6) so the internal
+      // standard(2)/engineering(4) anchors hit `low`/`high` EXACTLY: this test
+      // is about the dictionaries, not about how a two-level ladder rounds a
+      // target that sits between its rungs.
       if (provider === 'catalog-blessed') {
-        return { reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }] } }
+        return { reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'max' }] } }
       }
       // acme-gateway models advertise levels only after the fill write landed.
       const row = writes.length
@@ -149,6 +153,30 @@ test('dictStrong full replacement reaches the scheduler through apply()', async 
     provider: 'catalog-blessed', model: 'thinking-model', reasoningEffort: 'auto',
   }))
   assert.equal(outOwn.reasoningEffort, 'high', 'replacement cue drives engineering -> high')
+})
+
+test('fill: a base+user overlapping unsupported row is still diagnosed once and never written', async () => {
+  const base = { providers: { 'acme-gateway': { models: [{ id: 'shared-new' }] } } }
+  const user = { providers: { 'acme-gateway': { models: [{ id: 'shared-new' }] } } }
+  const writes = []
+  const settings = {
+    describe: () => [{ ns: 'llm-pi-ai', base, user, value: user, revision: 4 }],
+    update: async (ns, patch, expectedRevision) => { writes.push({ ns, patch, expectedRevision }) },
+  }
+  const llm = {
+    adapters: new Map(),
+    async resolveModelInfo() { return { inputModalities: ['text'] } },
+  }
+  const { ctx, listeners, logs } = makeHost({ settings, llm })
+  entry.apply(ctx, entry.Config({}))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+
+  assert.equal(writes.length, 0, 'ownership is unchanged by the diagnostic fix')
+  const matching = () => logs.filter((m) => m.includes('acme-gateway/shared-new') && m.includes('no reasoning levels'))
+  assert.equal(matching().length, 1, 'the overlap must not hide the unsupported user-owned row')
+  listeners.get('settings/document-updated')('llm-pi-ai')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(matching().length, 1, 'the overlapping row is also covered by the one-shot ledger')
 })
 
 test('fill: profile-owned models that stay unsupported are diagnosed, never overwritten', async () => {

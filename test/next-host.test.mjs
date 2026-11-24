@@ -279,7 +279,10 @@ test('NEXT FR-043/074: pinned-default parent history blocks an older scheduled d
 })
 
 test('NEXT FR-042: a continuous Auto parent era retains the nonblocking delegation positive control', async (t) => {
-  const host = await autoModern(t)
+  // A deliberately low ramp: the gzip discount means the default 48k/128k rungs
+  // would need ~100k tokens of high-entropy output to cross, and this control is
+  // about the witness, not about calibrating the volume estimator.
+  const host = await autoModern(t, { toolRamp: '1,2' })
   const parent = await announced(host, 'next-delegation-nonblocking-parent')
   const first = await host.runStep(parent.agent, { claimed: [userMessage(ENGINEERING)] })
   assert.equal(first.config.reasoningEffort, 'high')
@@ -290,6 +293,11 @@ test('NEXT FR-042: a continuous Auto parent era retains the nonblocking delegati
   const next = await host.runStep(parent.agent, {
     turn: 2,
     claimed: [],
+    // Advertised ranks are positional: this model's ladder is low/medium/high/max
+    // → 1.5/3/4.5/6, so a single error step (evidence +1 → rank 5) still lands on
+    // `high` and would equal the child seed. A bulky tool result adds the volume
+    // channel (+1 → rank 6) so the witness really differs from the seed, which is
+    // what this positive control is about.
     toolResult: toolResult('[exit code: 1] parent tool failed', true),
   })
   assert.equal(next.config.reasoningEffort, 'max', 'the newest Auto witness no longer matches the child seed')
@@ -340,4 +348,203 @@ test('NEXT FR-050: resolved reasoning:null retains the established custom-model 
   const { writes } = await customModelResolution(t, { reasoning: null })
   assert.equal(writes.length, 1)
   assert.deepEqual(writes[0].patch.providers.gw.models[0].reasoningEfforts, { low: 'low', high: 'high', max: 'max' })
+})
+
+test('NEXT multi-level: a vendor id in allowedEfforts is reachable on the modern request path', async (t) => {
+  const host = await autoModern(t, {
+    allowedEfforts: ['low', 'vendor-3'],
+    effortFallback: 'nearest-up',
+  }, {
+    modelInfo: {
+      reasoning: {
+        default: 'low',
+        efforts: [{ id: 'low' }, { id: 'vendor-3' }, { id: 'max' }],
+      },
+    },
+  })
+  const created = host.createAgent('next-vendor-allow-list', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  const result = await host.runStep(created.agent, { claimed: [userMessage(ENGINEERING)] })
+  assert.equal(result.config.reasoningEffort, 'vendor-3')
+})
+
+test('NEXT multi-level: an empty advertised/allow-list intersection fails closed', async (t) => {
+  const host = await autoModern(t, { allowedEfforts: ['not-shipped'] }, {
+    modelInfo: {
+      reasoning: {
+        default: 'low',
+        efforts: [{ id: 'low' }, { id: 'vendor-3' }, { id: 'max' }],
+      },
+    },
+  })
+  const created = host.createAgent('next-vendor-empty-intersection', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  const result = await host.runStep(created.agent, { claimed: [userMessage(ENGINEERING)] })
+  assert.equal(result.config.reasoningEffort, undefined)
+  assert.equal(Object.hasOwn(result.config, 'reasoningEffort'), false,
+    'empty intersection must not degrade into an unrestricted Auto choice')
+  assert.ok(host.logs.some((line) => line.includes('no advertised level intersects allowedEfforts')))
+})
+
+test('NEXT multi-level: an explicit ultra default is honored when advertised', async (t) => {
+  const host = await autoModern(t, { defaultLevel: 'ultra' }, {
+    modelInfo: {
+      reasoning: {
+        default: 'low',
+        efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }, { id: 'ultra' }],
+      },
+    },
+  })
+  const created = host.createAgent('next-explicit-ultra-default', { effort: undefined })
+  await host.announceAgent(created.agent)
+  const result = await host.runStep(created.agent, { claimed: [userMessage(TRIVIAL)] })
+  assert.equal(result.config.reasoningEffort, 'ultra')
+})
+
+test('NEXT normalized routing: an ordinary Auto top target uses this model\'s advertised ultra', async (t) => {
+  // Positional ranks for low/high/max/ultra are 1.5/3/4.5/6, and engineering is
+  // the internal anchor 4. A low ramp keeps the fixture about WHERE rank 6
+  // lands (this model's top id, whatever it is called) instead of about the
+  // default volume thresholds, which the gzip discount makes expensive to cross.
+  const host = await autoModern(t, { toolRamp: '1,2' }, {
+    modelInfo: {
+      reasoning: {
+        default: 'low',
+        efforts: [{ id: 'low' }, { id: 'high' }, { id: 'max' }, { id: 'ultra' }],
+      },
+    },
+  })
+  const created = host.createAgent('next-normalized-auto-top', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  // Positional ranks for low/high/max/ultra are 1.5/3/4.5/6, and engineering is
+  // the internal anchor 4 — one bulky tool result pushes the target to rank 6 so
+  // the assertion really is "the TOP rung is this model's top id, whatever it is
+  // called", not "rank 4 happens to be ultra".
+  const result = await host.runStep(created.agent, {
+    claimed: [userMessage(ENGINEERING)],
+    toolResult: toolResult('parent tool failed while reading the file'),
+  })
+  assert.equal(result.config.reasoningEffort, 'ultra',
+    'top rank 6 follows advertised order instead of stopping at the literal name max')
+})
+
+test('NEXT telemetry: the modern badge route exposes raw weighted fields', async (t) => {
+  const routes = []
+  const services = new Map([['webServer', {
+    register(route) { routes.push(route); return () => {} },
+  }]])
+  const host = await autoModern(t, {}, { services })
+  const created = host.createAgent('next-modern-raw-telemetry', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  await host.runStep(created.agent, { claimed: [userMessage(ENGINEERING)] })
+
+  const route = routes.find((item) => item.path === '/effort-router/state')
+  assert.ok(route, 'the real state route was registered')
+  let body = ''
+  await route.handler({ url: '/effort-router/state?view=badge&sessionId=next-modern-raw-telemetry' }, {
+    writeHead() {},
+    end(chunk) { body += chunk },
+  })
+  const badge = JSON.parse(body)
+  assert.equal(badge.last.weightedErrors, 0)
+  assert.equal(badge.last.weightedRepeats, 0)
+  assert.equal(badge.last.weightedErrorsRaw, 0)
+  assert.equal(badge.last.weightedRepeatsRaw, 0)
+})
+
+test('NEXT QualityContract-v1: explicit A/B applies only the assigned arm and exposes hashed observations', async (t) => {
+  const routes = []
+  const services = new Map([['webServer', {
+    register(route) { routes.push(route); return () => {} },
+  }]])
+  // Space-separated on purpose: the volume estimator counts latin RUNS, so a
+  // hyphenated marker would count as a single token and never cross a rung.
+  const secretToolText = 'tool output must not enter the quality store'
+  const host = await autoModern(t, {
+    qualityMode: 'ab',
+    qualityExperimentId: 'next-quality-host',
+    qualityArms: JSON.stringify([
+      { id: 'baseline', weight: 0 },
+      // Two rungs so a short tool result crosses both (+2): engineering (4) + 2
+      // = rank 6 = this model's TOP advertised id. The helper text is tiny on
+      // purpose: the arm, not the volume calibration, is under test.
+      { id: 'tool16k', weight: 1, toolRamp: [1, 2] },
+    ]),
+  }, {
+    services,
+    modelInfo: {
+      reasoning: {
+        default: 'l1',
+        efforts: ['l1', 'l2', 'l3', 'l4', 'l5', 'ultra'].map((id) => ({ id })),
+      },
+    },
+  })
+  const created = host.createAgent('next-quality-host-raw-session', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  const result = await host.runStep(created.agent, {
+    claimed: [userMessage(ENGINEERING)], toolResult: toolResult(secretToolText),
+  })
+  assert.equal(result.config.reasoningEffort, 'ultra', 'the sole assigned candidate raises tool volume to top rank')
+
+  const route = routes.find((item) => item.path === '/effort-router/state')
+  let body = ''
+  await route.handler({ url: '/effort-router/state?view=quality&sessionId=next-quality-host-raw-session' }, {
+    writeHead() {}, end(chunk) { body += chunk },
+  })
+  const quality = JSON.parse(body)
+  assert.equal(quality.contract, 'QualityContract-v1')
+  assert.equal(quality.enabled, true)
+  assert.equal(quality.records[0].arm, 'tool16k')
+  assert.equal(quality.records[0].actualEffort, 'ultra')
+  assert.match(quality.records[0].parentHash, /^[a-f0-9]{64}$/)
+  assert.equal(body.includes(secretToolText), false)
+  assert.equal(body.includes('next-quality-host-raw-session'), false)
+})
+
+test('NEXT QualityContract-v1: observe mode records only the deterministic baseline', async (t) => {
+  const routes = []
+  const services = new Map([['webServer', {
+    register(route) { routes.push(route); return () => {} },
+  }]])
+  const host = await autoModern(t, {
+    qualityMode: 'observe',
+    qualityExperimentId: 'next-quality-observe',
+    qualityArms: JSON.stringify([
+      { id: 'baseline', weight: 1 },
+      { id: 'unused-candidate', weight: 1, toolRamp: [1] },
+    ]),
+  }, { services })
+  const created = host.createAgent('next-quality-observe-session', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  const result = await host.runStep(created.agent, {
+    claimed: [userMessage(ENGINEERING)], toolResult: toolResult('clean observation'),
+  })
+  assert.equal(result.config.reasoningEffort, 'high', 'observe never applies candidate scheduling overrides')
+  const route = routes.find((item) => item.path === '/effort-router/state')
+  let body = ''
+  await route.handler({ url: '/effort-router/state?view=quality&sessionId=next-quality-observe-session' }, {
+    writeHead() {}, end(chunk) { body += chunk },
+  })
+  const quality = JSON.parse(body)
+  assert.equal(quality.enabled, true)
+  assert.equal(quality.records.length, 1)
+  assert.equal(quality.records[0].arm, 'baseline')
+  assert.equal(quality.records[0].actualEffort, 'high')
+})
+
+test('NEXT QualityContract-v1: default off exposes no experiment observations', async (t) => {
+  const routes = []
+  const services = new Map([['webServer', {
+    register(route) { routes.push(route); return () => {} },
+  }]])
+  const host = await autoModern(t, {}, { services })
+  const created = host.createAgent('next-quality-default-off', { effort: 'auto', pending: nativeAuto() })
+  await host.announceAgent(created.agent)
+  await host.runStep(created.agent, { claimed: [userMessage(ENGINEERING)] })
+  const route = routes.find((item) => item.path === '/effort-router/state')
+  let body = ''
+  await route.handler({ url: '/effort-router/state?view=quality&sessionId=next-quality-default-off' }, {
+    writeHead() {}, end(chunk) { body += chunk },
+  })
+  assert.deepEqual(JSON.parse(body), { contract: 'QualityContract-v1', enabled: false, records: [] })
 })

@@ -157,7 +157,7 @@ test('decideEffort: volume reads linear ramps; channels STACK (0.2.8)', () => {
   // brief >1600 -> +2 ranks: standard -> high
   const brief2 = decideEffort(cfg, { originClass: 'standard', briefVolume: 1700 })
   assert.equal(brief2.targetRank, 4)
-  // tool window >48000 -> +1 rank
+  // tool window >16000 -> +1 rank under the evidence-backed default
   const tool1 = decideEffort(cfg, { originClass: 'standard', toolVolume: 50000 })
   assert.equal(tool1.targetRank, 3)
   // the louder of the two ramps speaks (brief +2 vs tool +1)

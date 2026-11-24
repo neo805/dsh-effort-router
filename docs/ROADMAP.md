@@ -466,55 +466,67 @@ wall-clock age and discount old buckets.
 unseen suffix; the same watermark re-anchors on shrink, branch switch, and when
 `compactionBump` is re-enabled.
 
-## Deferred calibration (the "next cycle" work, still open)
+## R7 — Arbitrary-N normalized routing (delivered in 0.2.19-agent.1)
 
-The audit research (`T4`/`T6`, machine-local notes under `docs/`) deferred two
-things to "the next cycle"; neither has been run. The decision log has carried
-the fields needed since 0.2.8, so both are executable whenever picked up:
+The producer ruled that the highest advertised non-off effort is equivalent
+across vendors: `max` on one model and `ultra` on another both occupy the top of
+the same 0–6 continuous scale. More levels mean finer resolution, not a taller
+ceiling. `N` unique non-off levels therefore map in advertised order to
+`6/N, 12/N, …, 6`; `off`/`none` remain 0 and are excluded from every positive
+Auto target. Evidence rung count, error cap, and model level count remain
+independent. The default error cap stays 2 (configurable 1–6), volume ramps stay
+unchanged during the observation cycle, and frugal remains −1.
 
-- **Volume-ramp re-anchoring (audit R4.3/R4.7).** `briefRamp` and `toolRamp`
-  were left at their provisional values pending real runtime distribution.
-  A first look at the local decision log (2026-10-18, 453 samples carrying the
-  observation fields): `briefVolume` p50≈123 / p95≈7,079 (rung 1 `>400` fires
-  23.3%, rung 2 `>1600` fires 6.3%), while `toolVolume` p50≈3,114 / p99≈23,726
-  / max≈23,816 — i.e. `toolRamp: 48000,128000` NEVER fires (0.0% at both
-  rungs), so half of channel ② is inert in practice. Decide: lower the tool
-  rungs toward the observed range, or keep them deliberately for the big-result
-  tail and say so.
-- **Dictionary change shadow run (T6 §6.1).** The 0.2.6/0.2.7 dictionary moves
-  were applied directly; the agreed "shadow first, review flip rates after one
-  cycle" step was never run, and the observation list (方法/具体/参考/读取/
-  资料/获取/项目/你是/代理) plus the zero-hit pruning rule still await a ruling.
-  See `docs/ops/t6-dictionary-full-recommendations.md` §6.
-- **Runtime evidence now available (0.2.15-rc.4).** New decisions carry
-  `errorSources`, `contextPressure`, and `sessionTokens`, alongside the existing
-  volume/repeat/consecSameTool fields. The next calibration pass should use
-  these actuals to review the volume ramps, `escalateOnErrors`, the repeat
-  channel, and the frugal-signal distribution before changing any value.
+Frugal composition is corrected with this work: origin + error/event channel +
+volume channel − frugal is formed first, then route/allow-list ceilings and
+warm-up are applied. This prevents an early ceiling clamp from consuming a high
+rung before the later −1. `sessionTokenBudget` remains a soft frugal trigger, not
+a guaranteed token hard limit; existing route and allow-list limits remain hard.
 
-## Open decision — custom-model fill ownership (0.2.15-rc.4)
+## R8 — Calibration and quality evidence (contract shipped in 0.2.19-agent.1; calibration still open)
 
-The review confirmed the long-standing limit: `settings.describe()` classifies
-the profile patch's hand-declared models in `user`/`override`, while the fill
-takes candidates from `base`. The result is that a profile-declared model never
-enters the fill, and a model the installed catalog does not know (e.g. a newly
-released model) can stay without levels. 0.2.15-rc.4 makes that visible: the
-plugin logs the exact `provider/model` once and leaves the row untouched.
+The 2026-11-22 parameter report and 2026-11-23 continuous-strength report are
+now complete. The latter covers 2,641 Auto decisions / 177 sessions / 50 parent
+clusters with 99.89% replay agreement. It supports keeping current production
+ramps unchanged: `[16000,64000]`, brief `[400,800]`, single-rung `[16000]`, and
+larger `K/S` candidates are experiment-only. A zero hit in the current sample
+is sample-specific equivalence, not proof that higher rungs can never help.
+Dictionary D4 and compaction D5 are closed as non-defects; brief double counting
+D1 is not reproduced in the current engine. Raw, unrounded weighted evidence is
+still required so persisted telemetry can reproduce the original comparison.
 
-This is a producer decision because the same absence means "never configured"
-AND "the Models page switch was turned off". Options:
+Quality evaluation uses a prospective, pre-registered tool-error outcome rather
+than the error feature that triggered escalation. Assignment is stable per parent
+task before outcomes are observed; analysis is intention-to-treat over a fixed
+forward window. No-tool cases are censored, and historical replay returns
+`no-counterfactual` rather than a causal quality claim. Ordinary error rates are
+compared within pre-registered model/task strata. A strictly `<0.05` difference
+is the equivalence region; only with the registered posterior confidence may a
+lower actual advertised effort win as equally safe. Severe failures and hard
+constraint violations reject a candidate regardless of ordinary-error gains.
+Beta-binomial comparison, candidate search, and threshold calibration stay in
+offline tooling; the production scheduler does not learn or switch itself.
 
-1. Keep diagnostics + documentation: users declare `reasoningEfforts` for a
-   catalog-unknown model (or use the Models page switch). Zero risk of undoing
-   an explicit off choice.
-2. Auto-fill catalog-unknown rows with a persistent tombstone so a filled row
-   that the user later switches off is remembered and not re-added. More code,
-   a one-time baseline migration, and a new state file field.
-3. Offer an explicit opt-in config mode for filling user-layer rows. Simple,
-   but a user who forgets the switch expects "off" and gets levels.
+Local quality observations are bounded, schema-whitelisted, and content-free.
+They are separate from the UI/provenance store's 20 decisions × 200 sessions.
+Public or redacted export remains a separate approval (F-12).
 
-Until the producer rules, do not widen the write path. Track the decision here
-and keep the diagnostic in place.
+**Status of the measurement half (0.2.19-agent.1):** the contract, the local
+store, the offline posterior comparison and the CLI are implemented and tested;
+`qualityMode` defaults to `off`. What remains is a real, attention-worthy A/B
+run (or a prospective observation cycle) whose data can actually move a
+calibration decision — no default ramp changes are proposed until then.
+
+## Decided — custom-model ownership and capability source (2026-11-23)
+
+- Keep F-03's existing ownership rule: fill only plugin-owned `base` rows, never
+  modify `user`/`override` rows. Base+user overlap without efforts must produce
+  one diagnostic and zero user-owned writes; this is a diagnostic completeness
+  fix, not an expansion of write permission.
+- Keep F-05's host-contract rule: trust the advertised effort list and its
+  order. Do not maintain a model-name knowledge base and do not use network
+  lookups to guess capabilities. Unknown vendor ids remain valid selector ids,
+  subject to the final advertised intersection.
 
 ## Maintainer-only UI gate
 

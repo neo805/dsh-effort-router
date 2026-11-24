@@ -7,40 +7,30 @@
  * coordinates. Every request captures a snapshot; a response may be applied
  * only while that snapshot is still current.
  *
- * Identity is the conversation session when one is known, otherwise the
- * visible tool-call hint (globally unique, used by the merged fallback).
+ * Identity is the conversation session. The merged tool-call hint that once
+ * served as a fallback identity was removed in 0.2.19: the anchor route is
+ * always session-scoped (`if (token.sessionId) params.set('sessionId', …)`) and
+ * nothing set the hint, so it could only ever compare null to null.
  */
 export function createPollGuard() {
   let generation = 0
   let sessionId = null
-  let hint = null
 
   return {
     updateSession(next) {
       const value = typeof next === 'string' && next !== '' ? next : null
       if (value === sessionId) return false
       sessionId = value
-      // A session owns identity; any old hint belongs to the previous pane.
-      hint = null
-      generation += 1
-      return true
-    },
-    updateHint(next) {
-      if (sessionId !== null) return false
-      const value = typeof next === 'string' && next !== '' ? next : null
-      if (value === hint) return false
-      hint = value
       generation += 1
       return true
     },
     snapshot() {
-      return { generation, sessionId, hint }
+      return { generation, sessionId }
     },
     isCurrent(token) {
       return !!token
         && token.generation === generation
         && token.sessionId === sessionId
-        && token.hint === hint
     },
   }
 }

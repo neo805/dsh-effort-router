@@ -69,7 +69,7 @@ personal or machine-specific information.
 
 版本号形如 `X.X.X-agent.X`，**一律带 `agent` 后缀**（`package.json`、`CHANGELOG.md`
 标题、README 首屏、git tag 四处一致）。`rc` 后缀只属于 DSH 宿主及其依赖包，
-不得机械替换。**下一施工版本从 `0.2.19-agent.0` 开始**；当前生效版本以
+不得机械替换。**下一施工版本从 `0.2.19-agent.1` 开始**；当前生效版本以
 `package.json` 为准。
 
 | 情形 | 做法 | 示例 |
@@ -148,6 +148,12 @@ personal or machine-specific information.
      RPC 返回 `ok`。通道确实不通时如实报告阻塞，把可复制的验收步骤交回出品人。
 4. **安装到 DSH Desktop（仅限出品人批准）**：未经出品人批准，禁止更新安装到 DSH Desktop；
    如果出品人明确指示更新安装到 DSH Desktop，则应提醒用户先将本会话切换到手动档位，随后由Agent经 plugin-manager 安装启用。
+   - **热重载的生效边界（0.2.19-agent.1 实测）**：`plugin-manager` 安装会在**当前回合进行中**
+     就换掉代码，但新实例要等到下一次 `turn/start`（或新的 claim）才进入 active 状态。
+     因此安装那一刻所在回合的**后续步骤不会写决策记录**（`state.json`/`?view=state` 都停在
+     安装前最后一步），这不等于安装失败：路由注册、`apply` 均已完成，用"新回合出现带
+     `weightedErrorsRaw` 的记录"作为生效判据，而不是拿安装后紧接着的几步当判据。
+     在 Auto 档下这个边界会以**失败关闭**呈现（后续步骤被 reject），所以安装前必须切手动档。
 
 **Web 实机测试闸门（防止测试成本爆炸）**：
 

@@ -182,6 +182,51 @@
   哨兵泄漏）→ 视为回归，记下宿主版本与会话 id 反馈。
 - **回滚**：移除 bundle 行并删除 `$DSH_HOME/profiles/<profile>/.effort-router/`。
 
+## 5b. 质量实验（`qualityMode`，**默认 off**，仅在评估候选档时开启）
+
+**为什么要人工看一眼。** 自动测试能证明“臂只改 ramp/cap、记录不含正文、off 不落盘”，
+但“这条记录对应的真的是我刚才那次运行”只有人能在真实会话里对上。
+
+- **怎么开**：插件配置加 `qualityMode: 'observe'`（只记 baseline）或
+  `qualityMode: 'ab'` 加 `qualityExperimentId` 和 `qualityArms`
+  （JSON 数组，每项 `{id, weight, briefRamp?, toolRamp?, maxEscalations?}`，
+  必须含 `baseline`）。改完刷新页面。
+- **预期**：
+  - `off`（默认）：`/effort-router/state?view=quality` 返回
+    `{contract:'QualityContract-v1', enabled:false, records:[]}`，profile 目录下
+    **不出现** `quality.json`。
+  - `observe`：记录只有 `arm:'baseline'`，**请求档位与未开启实验时完全一致**
+    （对照 badge 最后一档）。这是“观察不改变行为”的核心验收。
+  - `ab`：同一父会话（含其子代理）始终同一 `arm`；刷新页面或续轮后 arm 不变。
+    记录里的 `actualEffort` 与请求头/badge 一致；`parentHash`/`sessionHash` 是
+    64 位十六进制，**不含**原始会话 id、简报正文或工具输出。
+  - 记录条数受 `qualityRecordLimit`（默认 2000）与 TTL（默认 14 天）约束；
+    长期开启不应让 `quality.json` 无限增长。
+- **失败判定**：observe 下请求档位与关闭实验时不同（说明“观察”悄悄改了行为）；
+  同一父会话在不同步出现不同 arm（分组不稳定，ITU/ITT 都失效）；记录里出现
+  正文片段或原始会话 id（隐私回归）；关闭实验后 `quality.json` 仍在写入。
+- **回滚**：`qualityMode: 'off'` 并删除
+  `$DSH_HOME/profiles/<profile>/.effort-router/quality.json`；决策日志
+  （`state.json`）与本实验互不影响。
+- **离线分析**：`node scripts/quality-report.mjs <导出的 json>`；回放数据会得到
+  `reason:'no-counterfactual'`，这是正确行为，不是故障。
+  （该脚本与 `scripts/lib/quality-stats.mjs` 只在仓库里，不随 npm 包分发。）
+
+### 5b-0. 安装新版后如何确认“真的生效了”（0.2.19-agent.1 起）
+
+热重载发生在**当前回合进行中**，但新实例要到下一次 `turn/start` 才 active。所以：
+
+- 安装那一刻所在回合的后续步骤**不会**产生决策记录，`state.json` 与
+  `?view=state` 都会停在安装前的最后一步——**这不等于安装失败**。
+- 生效判据：**在 Desktop 里发一条新消息（新回合）**，再看
+  `$DSH_HOME/profiles/desktop/.effort-router/state.json`，最新记录的 `step` 为 1，
+  且带 `weightedErrorsRaw`/`weightedRepeatsRaw`（旧版没有这两个字段）。
+- 顺手可查：`GET /effort-router/state?view=quality` 在默认配置下应返回
+  `{"contract":"QualityContract-v1","enabled":false,"records":[]}`，且 profile 下
+  不出现 `quality.json`。
+- **失败判定**：新回合的记录仍缺 `weightedErrorsRaw`（装的是旧包或重挂载没发生）；
+  或 `?view=state` 报 404（`apply` 没跑完）。
+
 ## 6. 复测记录（维护者填写）
 
 | 版本 | 日期 | 第 1 项 轨迹胶囊 | 第 2 项 对话小注 | 第 3 项 Auto/手动 | 备注 |
@@ -198,6 +243,7 @@
 | 0.2.18-agent.0 | 2026-11-16 | 与 0.2.17-agent.1 同代码；320/320 全绿 | 未测 | 待出品人重启 Desktop 后验收 | 首个推送版（0.2.17-agent.1 → 0.2.18-agent.0 仅版本治理 bump）；请在 Desktop 按第 5 项确认徽标实际档位、轨迹胶囊键盘操作与悬停/焦点样式 |
 | 0.2.18-agent.2 | 2026-11-16（Desktop 安装 11-17） | 自动测试 369/369；视觉待出品人 | 未测（默认关） | Web RPC 与 Desktop 动态 Auto 均已验：连续 Auto / 人工保持 / 零轮末写回 | 安装经 plugin-manager，13 个 lib 哈希一致；Desktop 在安装后重启，seq 3251 后 284 条事件无新 selection；same-step 模型切换、finished history、多会话轨迹、hidden 标签的真实视觉仍待验收 |
 | 0.2.19-agent.0 | 2026-11-19 | 自动测试 370/370；视觉待出品人 | 未测（默认关） | Web 冷启动 Auto 两步均为 high，请求头严格 JSON 通过；调度 Auto 仅一次显式 selection | 修复 own `reasoningEffort: undefined`；Web session-5133a7ea… 两步 Auto、turn completed；Desktop 经 plugin-manager 安装且 13 个 lib 哈希一致，本轮 Desktop 为手动档未额外触发 Auto |
+| 0.2.19-agent.1 | 2026-11-25 | 自动测试 406/406；视觉待出品人 | 未测（默认关） | 待出品人验收 | 任意 N 档按位置归一化（max/ultra 同为 top 6）、净合成、maxEscalations 1..6、vendor 档位放行、raw 遥测、store LRU、质量实验 off/observe/ab；新增第 5b 项需人工确认 observe 不改变行为 |
 |  |  |  |  |  |  |
 
 ---

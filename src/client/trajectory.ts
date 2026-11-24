@@ -87,7 +87,6 @@ type AnchorRecord = AnchorsState['anchors'][string]
 interface PollToken {
   generation: number
   sessionId: string | null
-  hint: string | null
 }
 
 interface RootState {

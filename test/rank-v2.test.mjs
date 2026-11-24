@@ -2,8 +2,8 @@
  * 0.2.16 integer effort-rank contracts.
  *
  * The four origin classes remain labels. Drift, ceilings, the second-layer
- * allow-list quantizer and unknown-selector normalization all operate on the
- * canonical integer ranks 1..7 (0 is off/none, reserved for safety paths).
+ * allow-list quantizer and advertised-selector normalization operate on a
+ * continuous 0..6 scale (0 is off/none, reserved for safety paths).
  */
 import './test-profile.mjs'
 import { test } from 'node:test'
@@ -35,8 +35,8 @@ test('normalizePolicyConfig: routes accept every non-off canonical level', () =>
   const extended = normalizePolicyConfig({
     routes: { trivial: 'minimal', standard: 'low', engineering: 'xhigh', hard: 'ultra' },
   })
-  assert.deepEqual(extended.routeRanks, { trivial: 1, standard: 2, engineering: 5, hard: 7 })
-  assert.equal(extended.ceilingRank, 7, 'hard=ultra opens the extension ceiling')
+  assert.deepEqual(extended.routeRanks, { trivial: 1, standard: 2, engineering: 5, hard: 6 })
+  assert.equal(extended.ceilingRank, 6, 'ultra and max are two names for the same abstract top')
   assert.deepEqual(extended.routes, {
     trivial: 'minimal', standard: 'low', engineering: 'xhigh', hard: 'ultra',
   })
@@ -104,7 +104,8 @@ test('decideEffort: extended hard anchor raises the ceiling', () => {
 
 test('allowedEfforts: new global allow-list; legacy keys migrate or conflict', () => {
   const restricted = normalizePolicyConfig({ allowedEfforts: ['low', 'high', 'max'] })
-  assert.deepEqual(restricted.allowedRanks, [2, 4, 6])
+  assert.equal(restricted.allowedRanks, null, 'explicit selector ids are intersected only after advertised normalization')
+  assert.deepEqual(restricted.allowedEfforts, ['low', 'high', 'max'])
   assert.equal(restricted.deprecatedAllowMax, false)
 
   const migrated = normalizePolicyConfig({ allowMax: false, maxFallback: 'high' })
@@ -118,34 +119,36 @@ test('allowedEfforts: new global allow-list; legacy keys migrate or conflict', (
     maxFallback: 'low',
   })
   assert.match(conflict.configConflict, /allowMax/)
-  assert.deepEqual(conflict.allowedRanks, [2, 4], 'the explicit new allow-list wins, with a warning')
+  assert.equal(conflict.allowedRanks, null, 'the explicit new selector allow-list wins, with a warning')
 
   const withReserved = normalizePolicyConfig({ allowedEfforts: ['auto', 'off', 'low', 'none'] })
-  assert.deepEqual(withReserved.allowedRanks, [2], 'reserved sentinels never enter normal Auto')
+  assert.equal(withReserved.allowedRanks, null)
+  assert.deepEqual(withReserved.allowedEfforts, ['low'], 'reserved sentinels never enter normal Auto')
   assert.match(withReserved.allowedError, /reserved/)
 })
 
-test('normalizeEfforts: known ids keep canonical ranks; unknown ids use order', () => {
+test('normalizeEfforts: advertised position, not vocabulary, assigns normalized ranks', () => {
   const known = normalizeEfforts(['off', 'low', 'medium', 'high', 'max', 'auto'])
   assert.deepEqual(known.items.map((x) => [x.id, x.rank]), [
-    ['off', 0], ['low', 2], ['medium', 3], ['high', 4], ['max', 6],
+    ['off', 0], ['low', 1.5], ['medium', 3], ['high', 4.5], ['max', 6],
   ])
   assert.deepEqual(known.unknown, [])
   assert.equal(known.items.some((x) => x.id === 'auto'), false)
 
   const mixed = normalizeEfforts(['off', 'low', 'super', 'max'])
-  const superItem = mixed.items.find((x) => x.id === 'super')
-  assert.equal(superItem.rank, 4, 'between low(2) and max(6)')
+  assert.deepEqual(mixed.items.map((x) => [x.id, x.rank]), [
+    ['off', 0], ['low', 2], ['super', 4], ['max', 6],
+  ])
   assert.deepEqual(mixed.unknown, ['super'])
 
   const allUnknown = normalizeEfforts(['alpha', 'beta', 'gamma'])
-  assert.deepEqual(allUnknown.items.map((x) => x.rank), [1, 4, 7],
-    'with no anchors the ordered vocabulary spans the usable rank range')
+  assert.deepEqual(allUnknown.items.map((x) => x.rank), [2, 4, 6],
+    'three unknown levels have the same resolution as any other three-level model')
 
   const beforeKnown = normalizeEfforts(['super', 'low'])
-  assert.equal(beforeKnown.items[0].rank, 1, 'a leading unknown sits one step below its next anchor')
+  assert.deepEqual(beforeKnown.items.map((x) => x.rank), [3, 6])
   const afterKnown = normalizeEfforts(['high', 'mega'])
-  assert.equal(afterKnown.items[1].rank, 5, 'a trailing unknown sits one step above its previous anchor')
+  assert.deepEqual(afterKnown.items.map((x) => x.rank), [3, 6])
 })
 
 test('effortForRank: up/down are directional with boundary clamping', () => {
@@ -171,7 +174,10 @@ test('effortForRank: exact target wins; reserved auto is never selected', () => 
   assert.equal(effortForRank(4, ['low', 'high', 'max', 'auto']).effort, 'high')
   assert.equal(effortForRank(3, ['low', 'auto']).effort, 'low')
   assert.equal(effortForRank(2, ['auto']).effort, undefined)
-  assert.equal(mapEffort('medium', ['low', 'high', 'auto']), 'high',
+  // Positional normalization puts the LOWER of two levels at rank 3, which is
+  // exactly the abstract medium target: nearest-up resolves to it, and the old
+  // name-anchored 'high' expectation no longer describes any advertised order.
+  assert.equal(mapEffort('medium', ['low', 'high', 'auto']), 'low',
     'the old public mapper keeps nearest-up but never returns auto')
 })
 

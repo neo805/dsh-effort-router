@@ -660,6 +660,13 @@ test('0.2.16 apply: unknown selector ids normalize by advertised order', async (
 test('apply: one scheduled request reads the volatile config exactly once', async () => {
   const resolved = entry.Config({})
   const config = { ...resolved }
+  // The contract is "one liveSnapshot per request", i.e. every volatile key is
+  // read exactly once — not a magic constant that has to be edited whenever a
+  // config key is added. The count is derived from the schema itself.
+  const volatileCount = Object.values(resolved).filter(
+    (value) => value && typeof value === 'object' && typeof value.get === 'function',
+  ).length
+  assert.ok(volatileCount > 0, 'the schema exposes volatile config keys')
   let reads = 0
   for (const [key, value] of Object.entries(resolved)) {
     if (value && typeof value === 'object' && typeof value.get === 'function') {
@@ -672,7 +679,7 @@ test('apply: one scheduled request reads the volatile config exactly once', asyn
   await onRequest({ agent: plainAgent('s-config'), turn: 1, step: 1 }, async () => ({
     provider: 'gw', model: 'thinker', reasoningEffort: 'auto',
   }))
-  assert.equal(reads, 18, 'the interceptor snapshot is passed into signals.collect instead of rebuilt')
+  assert.equal(reads, volatileCount, 'the interceptor snapshot is passed into signals.collect instead of rebuilt')
 })
 
 test('apply: the interceptor fails OPEN for a concrete request', async () => {
@@ -1033,6 +1040,10 @@ test('0.2.16 route: decision telemetry carries target rank and mapping', async (
   assert.equal(badge.last.todosAvailable, false, 'this fake has no todos key')
   assert.equal(badge.last.todosCount, 0)
   assert.equal(badge.last.todoTransitions, 0)
+  assert.equal(badge.last.weightedErrorsRaw, badge.last.weightedErrors,
+    'legacy telemetry retains the unrounded weighted error value')
+  assert.equal(badge.last.weightedRepeatsRaw, badge.last.weightedRepeats,
+    'legacy telemetry retains the unrounded weighted repeat value')
 
   const cfg = await harness.asJson('/effort-router/state', '?view=config')
   assert.deepEqual(cfg.allowedEfforts, ['low', 'high', 'max'])

@@ -29,7 +29,7 @@ test('mapEffort: ties resolve to the STRONGER level (toggle-only model)', () => 
 
 test('mapEffort: custom gateway vocabulary (ultra)', () => {
   assert.equal(mapEffort('max', ['off', 'high', 'ultra']), 'ultra')
-  assert.equal(mapEffort('high', ['off', 'ultra']), 'ultra') // high(4) nearer to ultra(7) than off(0)
+  assert.equal(mapEffort('high', ['off', 'ultra']), 'ultra') // the sole advertised non-off level is top rank 6
 })
 
 test('mapEffort: no advertised efforts -> undefined', () => {
@@ -41,7 +41,8 @@ test('mapEffort: the Auto sentinel is never a concrete target', () => {
   // Auto is the plugin's own virtual selector entry. Fixed default/subagent
   // paths used to pass the full advertised list straight through, so medium
   // could take the equal-distance tie to the stronger unknown id 'auto'.
-  assert.equal(mapEffort('medium', ['low', 'high', 'auto']), 'high')
+  assert.equal(mapEffort('medium', ['low', 'high', 'auto']), 'low',
+    'on a two-level model low occupies normalized rank 3, exactly matching abstract medium')
   assert.equal(mapEffort('auto', ['low', 'high', 'auto']), undefined)
   assert.equal(mapEffort('low', ['auto']), undefined, 'no concrete level is better than a sentinel')
 })

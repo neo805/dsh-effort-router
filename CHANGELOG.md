@@ -4,6 +4,75 @@ All notable changes to dsh-effort-router are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.19-agent.1] - 2026-11-25
+
+Calibration and generality release: the drift engine no longer depends on the
+literal tier NAMES of one vendor's ladder, the evidence algebra is summed before
+any safety clamp, and the quality goal ("prefer the lower error-probability arm;
+at equal probability prefer the lower effort") became a measurable, opt-in
+contract instead of a claim.
+
+### Changed
+
+- **Positional ladder normalization (FR-016).** `normalizeEfforts` maps any
+  advertised non-`off` ladder onto the internal 0..6 scale by HOST ORDER
+  (`6 * position / count`), so a `low/high/max` model and a
+  `low/medium/high/xhigh/max/ultra` model both reach the same rank 6. Selector
+  names are diagnostics only; no cross-vendor name equivalence table exists.
+  One-level ladders are the top rung, and `max`/`ultra` are the same internal
+  top instead of two different ranks.
+- **Positive Auto targets never pick `off`/`none`.** High-resolution ladders (12+
+  levels) put their weakest rung below rank 0.5; the mapper now excludes the
+  zero rungs for every positive target, so a fine-grained model cannot be
+  silently switched to "no reasoning".
+- **Net evidence algebra.** `decideEffort` now sums the origin, the error channel
+  and the volume channel, subtracts the frugal demotion, and only then applies
+  the ceiling, the trivial-origin cap, the warm-up floor and rounding. The old
+  order clamped first and demoted afterwards, which made high ceilings look
+  inert (an engineering step with both channels full lost a rung to the clamp).
+- `maxEscalations` accepts 1..6 (default still 2); any ramp length is valid, so
+  a calibration may use more than two rungs.
+- `allowedEfforts` accepts any advertised selector id, vendor-prefixed ones
+  included. The plugin no longer drops unknown labels; the intersection with the
+  model's advertised list is the only filter, and an empty intersection strips
+  `reasoningEffort` (fail closed) instead of falling back to an unrestricted pick.
+- `defaultLevel`/`subagentEffort` accept `ultra`; the legacy `allowMax: false`
+  migration is now an advertised-rank CEILING (`maxRank`) instead of an exact
+  set of canonical ranks, which used to intersect a positional ladder to nothing.
+- **Raw weighted telemetry.** Both decision paths share `lib/observation.js`, so
+  the log/badge carries `weightedErrorsRaw`/`weightedRepeatsRaw` next to the
+  rounded display fields. Rounding 1.7999… to 1.8 in the stored record made a
+  replay cross the rung the live run had missed.
+- `store` keeps its 200-session cap as an LRU (re-writing a session refreshes its
+  position) instead of FIFO; the badge/`last` provenance now matches "the most
+  recent sessions".
+- Custom-model fill diagnoses an overlapping `base`+`user` row that declares no
+  reasoning levels once, without ever writing the user row.
+
+### Added
+
+- **QualityContract-v1** (`lib/quality.js`, `lib/quality-store.js`): a task's arm
+  is assigned before any outcome exists, derived from the parent-session key, and
+  may only override ramps or `maxEscalations` — never routes, allow-lists or a
+  manual pick. Outcomes are classified over a fixed forward horizon with the
+  event watermark, de-duplicated per event, ITT (no tool call = censored), and
+  stored in a bounded, body-free local file.
+- `qualityMode: off | observe | ab` (default `off`), `qualityExperimentId`,
+  `qualityArms`, `qualityHorizonSteps` (1), `qualityRecordLimit` (2000) and
+  `qualityRetentionDays` (14). `observe` records the deterministic baseline only;
+  `ab` is the explicit experiment.
+- `/effort-router/state?view=quality` exposes `{ contract, enabled, records }`
+  with hashed session/parent/model keys and the actually applied effort.
+- `scripts/lib/quality-stats.mjs` and `scripts/quality-report.mjs`: beta-binomial
+  posterior with the 5-percentage-point equivalence region, the 0.95 confidence
+  gate, the lower-intensity tie-break, the safety veto and the `no-counterfactual`
+  verdict for replayed history.
+
+### Removed
+
+- Client dead exports `poll-guard.updateHint`, `ids.sessionIdFromUrl` and
+  `ids.SESSION_ID_IN_URL_RE`, plus the unused poll `hint` plumbing.
+
 ## [0.2.19-agent.0] - 2026-11-19
 
 Regression release for the cold-start Auto request-header failure observed on
