@@ -271,8 +271,19 @@
 2. `test/next-rc5-contract.test.mjs` 的 tokenUsage 夹具由 `{used, limit}` 改为真实 `dsh-token-meter` 的 `{totals: {uncachedInputTokens, outputTokens}}`（`sessionTokens` 期望值 10 不变）。
 3. 用户自有 custom model 的诊断语义定为三态：`resolveModelInfo` 返回 `null`＝宿主无法回答（静默、下轮重问）；返回记录但无 `reasoning` 表或 `efforts: []`＝确认零档位（一次性告警）；有档位则正常填充。`integration.test.mjs` 的两条既有断言即此语义。
 
+**安装与启用状态（2026-12-01 07:00 更新）**：两个 profile 都已安装 `0.2.19-agent.2` 并解除停用，逐文件哈希与仓库一致。
+- `web`：`cordis.patch.yml` 的用户行改为注释、auto-upgrade 托管块内 `disabled: true` → `false`；已重启该宿主并用 Web RPC 闭环自证（见下）。
+- `desktop`：`cordis.patch.yml:366-369` 的 `- id: effort-router / disabled: true` 改为注释（无 auto-upgrade 托管块），`pnpm add file:…agent.2.tgz` 完成；**宿主仍是旧进程，需重启 Desktop 应用后生效**。
+- 根因说明：`Auto` 不是宿主原生档，而是本插件在 `lib/capability.js` 里通过 `advertiseAutoMask` 给每个 adapter 的 `resolveModel` 追加的虚拟档；插件被停用后选择器只剩原生/填充档（`off/low/high/max`）。因此"选择器没有 Auto"＝插件未加载，不是调度缺陷。
+
+**Web 实机闭环证据（2026-12-01，`dsh web` 独立实例 :3080，DSH 0.2.2-rc.5）**：
+- 启用前后同一 RPC `session/modelCatalog` 对比：改前 13 个模型全部无 `auto`；改后每个有思考档的模型末尾都带 `auto`（例如 `deepseek-account/deepseek-flash: off,low,high,max,auto`、`qwen-token-plan-cn/deepseek-v4.1-flash: low,high,max,auto`）。这是选择器渲染的数据源。
+- 新建会话选 `auto` 后发一轮 prompt，落盘决策为 `mode:"auto", effort:"low", tier:"low", targetRank:2, warmup:true, projectionsAvailable:true`——Auto 贯穿到调度层。
+- 对照：同一会话选具体档 `high` 后发一轮，落盘为 `mode:"manual", effort:"high", tier:null, stepClass:null`——手动档不被改写、不被调度。
+- 该实例 stderr 全程为空，无 `unsupported DSH runtime`。
+
 **尚未完成、需要出品人参与的验收项**：
-- 实机 rc.5：当前 Desktop profile 仍是 `dsh-effort-router@0.2.19-agent.1` 且 `cordis.patch.yml` 里 `effort-router` 为 `disabled: true`，因此 `/effort-router/state` 返回 404（agent.1 的白名单也不含 rc.5，属 fail-closed）。需安装 `0.2.19-agent.2`、重新启用插件、重启 Desktop 后验收：徽标是否显示原生档位而非伪造 Auto、轨迹 chip 是否正常、日志无 `unsupported DSH runtime`。
+- 重启 Desktop 应用后复验：选择器出现 `Auto`、徽标显示原生档位而非伪造 Auto、轨迹 chip 正常、日志无 `unsupported DSH runtime`。
 - 客户端 `observeProjections`/`observeEvent` 的真实签名在本机安装的 dsh 包中无法证实（安装的 session-controller 版本无此 API）。实现按测试契约做 typeof 守卫、缺失即退化 2.5s 轮询；rc.5 实机若签名不同，仅需调整 `src/client/Badge.tsx` 的 `StreamSource` 适配。
 - 真实前瞻 A/B 与自动调 ramp 仍按裁决保持关闭，未采集任何生产样本。
 

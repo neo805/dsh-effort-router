@@ -23,6 +23,8 @@ DSH（DeepSeek Harness）插件：**按上下文自动调节每一步的思考�
 
 宿主原生模型选择器就是每会话的 effort 控制面。插件给每个支持思考的模型注入一个 `Auto` 档（广告进 `reasoning.efforts`，请求发出前被拦截器替换成具体档），所以**没有任何自建选择器**：选 Auto 走调度，选具体档直通，永不同步两份状态。
 
+因为 `Auto` 是运行期广告出来的，**它只在插件加载时存在**。选择器里只剩 `off/low/high/max`，说明该 profile 里插件没有生效：先看 `dsh.profile.bundles` 与 profile 的 `cordis.patch.yml` 里是否有 `- id: effort-router` + `disabled: true`（auto-upgrade 隔离插件时会写进托管块），再 `GET /effort-router/state`——返回 404 即证明从未加载。取消停用并重启宿主即可；插件处于停用状态时，没有任何配置能让 `Auto` 出现，反之停用时宿主必须保持完全原生。
+
 ## 自定义模型（llm-pi-ai）
 
 **DSH 0.2.1 起，Models 页已可在 UI 中为每个自定义模型配置推理等级**（开关 + 每级线上值），不再需要手改配置文件。本插件的自动补齐因此缩窄为**只补 profile 层声明、且设置层从未触碰过的模型**：某个模型只要已出现在设置文档的用户层（UI 编辑过），就视为用户自管——UI 的开关「关」是把字段删掉，若再补表就会静默覆盖用户的选择，故一律跳过。目录已带档位的模型解析后自带档位，天然跳过；`false`（非思考模型）与已有表一律尊重。显式 `openai-completions` 路由上补齐的模型还会自动带上 `compat.supportsReasoningEffort: true`。
