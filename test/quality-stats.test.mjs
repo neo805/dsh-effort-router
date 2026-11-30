@@ -74,8 +74,9 @@ test('QualityContract-v1 small samples do not fake equivalence; quality remains 
     baseline: arm(2000, 400, 3), candidate: arm(2000, 0, 4),
   })
   assert.equal(better.equivalent, false)
-  assert.equal(better.decision, 'candidate', 'a lower error posterior wins before intensity is considered')
-  assert.equal(better.reason, 'lower-error')
+  assert.equal(better.decision, 'baseline',
+    'ordinary-error equivalence is a gate: even a much lower error rate cannot skip it')
+  assert.equal(better.candidateAccepted, false)
 
   const worse = compareQualityArms({
     baseline: arm(2000, 0, 4), candidate: arm(2000, 400, 2),
@@ -113,4 +114,49 @@ test('QualityContract-v1 comparator rejects missing arms and non-finite data', (
   assert.throws(() => compareQualityArms({
     baseline: arm(10, 1, 4), candidate: arm(10, NaN, 3),
   }))
+})
+
+test('NEXT quality evidence: replay, shadow, and a fully censored experiment are not counterfactual evidence', () => {
+  for (const source of ['replay', 'shadow']) {
+    const result = compareQualityArms({
+      baseline: arm(2000, 400, 4), candidate: arm(2000, 400, 3), source,
+    })
+    assert.equal(result.comparable, false, source)
+    assert.equal(result.decision, 'baseline', source)
+    assert.equal(result.reason, 'no-counterfactual', source)
+  }
+  const censored = compareQualityArms({
+    baseline: arm(0, 0, 4, { assignments: 3, intensityCount: 3 }),
+    candidate: arm(0, 0, 3, { assignments: 3, intensityCount: 3 }),
+    source: 'prospective',
+  })
+  assert.equal(censored.comparable, false)
+  assert.equal(censored.decision, 'baseline')
+  assert.equal(censored.reason, 'no-counterfactual')
+})
+
+test('NEXT quality schema: severe and hard outcomes count once, never as status plus counter', () => {
+  const summary = summarizeQualityOutcomes([
+    { arm: 'baseline', status: 'severe', actualRank: 4, toolCalls: 1, toolErrors: 1, severeFailures: 1, hardViolations: 0 },
+    { arm: 'baseline', status: 'hard-violation', actualRank: 4, toolCalls: 1, toolErrors: 1, severeFailures: 0, hardViolations: 1 },
+  ])
+  assert.equal(summary.baseline.severeFailures, 1)
+  assert.equal(summary.baseline.hardViolations, 1)
+})
+
+test('NEXT quality schema: malformed or non-finite outcomes fail closed', () => {
+  const valid = { arm: 'baseline', status: 'clean', actualRank: 4, toolCalls: 1, toolErrors: 0, severeFailures: 0, hardViolations: 0 }
+  const invalidRows = [
+    { ...valid, status: 'unknown' },
+    { ...valid, toolCalls: 'Infinity' },
+    { ...valid, toolErrors: 'NaN' },
+    { ...valid, toolCalls: 1.5 },
+    { ...valid, toolErrors: -1 },
+    { ...valid, toolCalls: 0, toolErrors: 1 },
+    { ...valid, status: 'censored', toolCalls: 0, severeFailures: 1 },
+    { ...valid, status: 'clean', severeFailures: 1 },
+  ]
+  for (const row of invalidRows) {
+    assert.throws(() => summarizeQualityOutcomes([row]), JSON.stringify(row))
+  }
 })

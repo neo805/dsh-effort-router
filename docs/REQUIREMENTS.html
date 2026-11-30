@@ -65,7 +65,7 @@
 <header><div class="wrap">
   <h1>dsh-effort-router 产品需求文档</h1>
   <p>面向使用者与产品验收的非技术性需求说明：它解释产品要做什么、用户会怎样使用、哪些行为必须得到保证；不描述代码结构、变量或接口实现。</p>
-  <div class="meta"><span>当前产品基线 0.2.19-agent.0</span><span>文档更新 2026-11-23</span><span>非技术版</span><span>本轮规划：任意数量模型档位的归一化映射、净强度合成、工具错误质量实验；尚未施工</span><span>已确认：最高可用思考档跨名称等价；普通错误率差小于 5 个百分点时优先更低实际强度；base 可补、user 行不改；信任宿主能力列表</span></div>
+  <div class="meta"><span>当前产品基线 0.2.19-agent.2</span><span>文档更新 2026-12-01</span><span>非技术版</span><span>本轮施工：证据链闭环（子代理归属与游标、可终结的质量观测、分层比较）、DSH 0.2.2-rc.5 合同验证、客户端生命周期与打包门禁</span><span>已确认：最高可用思考档跨名称等价；普通错误率差小于 5 个百分点时优先更低实际强度；base 可补、user 行不改；信任宿主能力列表</span></div>
 </div></header>
 <main>
 <nav aria-label="文档目录"><div class="inner"><a href="#purpose">产品目标</a><a href="#concepts">使用概念</a><a href="#journey">使用流程</a><a href="#auto-engine">Auto 计算流程</a><a href="#functional">功能需求</a><a href="#memory">跨会话记忆</a><a href="#options">用户选项</a><a href="#decisions">裁决登记册</a><a href="#acceptance">验收</a><a href="#boundaries">边界</a></div></nav>
@@ -396,7 +396,7 @@
     <li><strong>只读界面：</strong>对话流工具小注默认关闭且仍需集中实机复测；轨迹视觉与 Auto/手动行为保留人工验收。</li>
     <li><strong>社区插件：</strong>不开展 think-level 共存兼容工作，也不将其功能集纳入本项目。</li>
   </ol>
-  <div class="callout warn"><strong>状态提示：</strong>当前产品基线 0.2.19-agent.0 已修复冷启动 Auto 的严格 JSON 请求头失败：无具体档位时不再物化 own <code>undefined</code>，而是在 <code>request/header</code> 中省略该键。Web 影子会话真实跑通两步 Auto（均为 high）且只保留显式 <code>auto</code> selection；Desktop 已经 plugin-manager 安装到该版本并通过 13 个 lib 哈希校验。0.2.18-agent.2 的 T01～T08 继续有效：同一步选择 revision 重规划、现代路径人工所有权与零原生 Auto 写回、同文 brief 按物理 occurrence 认领、历史锚点缓存优先、轨迹清理与后台标签休眠、文档与打包验收。0.2.18-agent.1 的逐步投影、只信任当前原生选择、委派时代冻结、最终档位过滤、投影代际重建、日志缓存、对话根隔离与无障碍仍保留。F-06 已冻结，跨会话记忆复用 DSH 原生全局选择。F-04 已否决；F-07 的 Auto 不改名；F-03/F-05/F-08/F-10 已于 2026-11-23 按本文登记结论裁决，下一版实施归一化映射、净强度合成与质量观测；F-07 徽标迁移、F-09、F-11、F-12 继续延期。</div>
+  <div class="callout warn"><strong>状态提示：</strong>当前施工基线 0.2.19-agent.2 闭合了质量证据链：决策时开窗、同一步决策后的工具结果也计入、关窗后按 id 原地终结为 clean/error/censored，重放与影子运行明确标为不可反事实验证，跨模型/来源的分层比较单独裁决而不合并样本。子代理返回按真实 <code>callId</code> 归属、关闭再开启不补放、同代投影截断后重新对齐、每步回收保留集；trivial 上限改为作用于净强度。DSH 0.2.2-rc.5 进入合同允许清单，投影读取经统一适配层优先使用注册句柄的同步 <code>snapshot</code>；空的活动锚点表即为权威，不再回落到历史存储；<code>enabled:false</code> 完全交还原生选择，不再剥离宿主不支持的档位。客户端后台休眠、尾随轮询与请求所有权、徽标在首次决策前显示原生真实选择（未知则显示未知）一并收口；打包门禁改为按 <code>exports</code> 与传递导入图推导必含文件。0.2.19-agent.1 的净强度合成、位置归一化与质量合同仍有效；0.2.18-agent.2 的 T01～T08 与 0.2.18-agent.1 的逐步投影、委派冻结、最终档位过滤、投影代际重建、日志缓存、对话根隔离与无障碍全部保留。F-06 已冻结，跨会话记忆复用 DSH 原生全局选择。F-04 已否决；F-07 的 Auto 不改名；真实前瞻 A/B 与据此自动调 ramp 仍暂停，需出品人单独授权；F-07 徽标迁移、F-09、F-11、F-12 继续延期。</div>
 </section>
 
 <section id="references">

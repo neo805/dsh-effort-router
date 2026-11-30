@@ -10,6 +10,7 @@ export const NS = 'effort-router'
 export const zh = {
   'badge.auto': 'Auto',
   'badge.manual': '手动',
+  'badge.unknown': '未知',
   'badge.default': '默认',
   'badge.subagent': '子代理',
   'badge.poisoned': '思考关闭',
@@ -22,6 +23,7 @@ export const zh = {
 export const en = {
   'badge.auto': 'Auto',
   'badge.manual': 'Manual',
+  'badge.unknown': 'Unknown',
   'badge.default': 'Default',
   'badge.subagent': 'Subagent',
   'badge.poisoned': 'Thinking off',

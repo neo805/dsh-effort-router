@@ -2,7 +2,9 @@
 
 > 本文件是当前施工计划；历史批次以 CHANGELOG、ROADMAP 和 git tag 为准。
 >
-> 基线：`21d8d06` / `0.2.19-agent.0`，原始完整测试 **370/370 通过**。下一施工版本为 **`0.2.19-agent.1`**。本计划不授权 push 或 tag。
+> 当前基线：`0119083` / `0.2.19-agent.1`，原始完整测试 **406/406 通过**。下一施工版本为 **`0.2.19-agent.2`**。本计划不授权 push 或 tag。
+>
+> 2026-11-25 第二轮审查：T1–T8 已交付，但质量前瞻结局、分层分析、信号归属和若干生命周期边界仍未闭合。当前施工任务为下文 **T9–T18**；T1–T8 及其交付记录保留为历史，不得重复施工。
 >
 > 2026-11-23 出品人已裁决：归一化任意 N 档、先合成节俭再钳制、默认 ramp 不变、工具错误作为主要质量信号、普通错误率差严格小于 5 个百分点才视为等价、等价才优先较低实际强度；base 可补 / user 不写，能力只信任宿主 advertised 列表。
 
@@ -139,19 +141,140 @@
 
 **Desktop 真机生效确认（2026-11-25 03:33，出品人重启并切 Auto 后）**：重启后本会话新回合 step 1 落盘记录为 `mode=auto, effort=high, targetRank=3, weightedErrorsRaw=0, weightedRepeatsRaw` 均存在（旧版记录没有这两个字段，同会话前三条 `mode=manual` 记录的 `hasRaw=False`，形成前后对照）；`GET /effort-router/state?view=quality` 在新 Web 面（`127.0.0.1:60817`）返回 `{"contract":"QualityContract-v1","enabled":false,"records":[]}`，profile 下无 `quality.json`。即：0.2.19-agent.1 在 Desktop 真机上以 Auto 模式正常调度并写出原始遥测。
 
+## 2.6 当前施工任务（T9–T20，2026-12-01 第二轮审查与 rc.5 对齐）
+
+### 审查结论：截弯取直发生在根因层，不做风格性重写
+
+- **最高优先级不是调参，而是补齐证据链。** 生产质量记录在决策时以 `batches: []` 立即写入，后续没有 finalize/upsert，因而恒为 censored；离线比较又允许非等价 candidate 以 lower-error 胜出。真实 A/B 和自动调 ramp 必须继续暂停。
+- `subagentReturn` 在事件生成端没有按实际 call 结果归属，也没有在写入时执行配置门控；同代 projection shrink 会把同批追加的新后缀当成已消费。两者会造成错误证据或永久漏证据，应先于性能美化修复。
+- live 空 anchors、turn-auto 强引用注册表、无界 custom-model sync、客户端隐藏页扫描和可空 AbortController 所有权均有可复现根因；只做局部修复。signals 增量扫描、gzip、modern/legacy 双路径、wrapper 所有权、客户端 fail-closed 身份和按需负载均保留。
+- 不重写 `ERROR_TEXT` 兼容导出，不恢复 URL/merged anchors，不清理有意保留的 skin hook，不为“优雅”合并 modern/legacy。F-09 同步 gzip、F-11 重启旧错误、F-12 公开导出继续延期；默认 ramp、frugal=-1、maxEscalations 和词典不变。
+
+### T9 信号归属、投影游标与统一保留生命周期
+
+**技术路线**：在 `lib/signals.js` 保留内部工具 callId，并把 result 的 callId/source.callId 关联到实际 subagent 调用；事件写入时检查配置，legacy 混合并行且无法归属时保守不发，单子代理兼容正例保留。把消息游标从单纯数组长度升级为可识别物理 occurrence 的稳定事实，shrink 时保留旧证据，只消费确认未处理的新后缀；把 claim/occurrence prune 移到统一 collect/turn 生命周期，而不是只在 onClaimed 末尾执行。
+
+**验收**：关闭期结果重开后不补放；并行 sibling read 不算 subagent return，匹配 callId 的真实返回才计；同代 shrink+追加的新 user/tool 只计一次且旧证据不重复；projection-only 20 turns 后按现有 `turn−4` 窗口保留，窗口内 late claim 不多计。纯 shrink、replaceGeneration 和现有同文 occurrence 测试保持绿色。
+
+### T10 净合成后再执行 trivial lift cap
+
+**技术路线**：只调整 `lib/policy.js decideEffort()` 的合成顺序，把 `origin + error + volume − frugal` 先形成净 lift，再执行 trivialLiftCap、route ceiling、allow-list 和 warm-up。不得改默认阈值或把 trivial cap 变成对全部负向证据的钳制。
+
+**验收**：trivial 起点 2、正 lift 2、frugal 1 得 target=3；无 frugal 时 trivial cap 仍为 +1；route ceiling、warm-up 和既有净强度测试全部保持。
+
+### T11 接通真实前瞻质量结局
+
+**技术路线**：抽共享的 content-free per-session observation tracker，在公开 `session/event` 与 step/turn 边界收集分配后的新工具结果并终结 H 窗；modern/legacy 共用，不在两条路径分别补丁。采用已裁决方案 B：下界为 `step >= decisionStep && eventSeq > decisionEventSeq`，同一步但发生在决策之后的结果也进入结局；上界仍为 `step <= decisionStep + horizonSteps`，不延长 H。决策时建立 open assignment，窗口关闭时 upsert 最终 clean/error/censored；保留 eventSeq、generation 和幂等键，重复事件不重复 assignment，替换分支按现有 fail-closed 规则处理。
+
+**验收**：同一步 post-decision 与 H1/H2 后续新错误都进入原 arm 的结局；同一步 pre-decision、其他旧事件和 H 外错误不计；无工具在关窗后才 censored；并行结果、重复 step/turn、跨 turn 同 step 不重复计数；arm 内后续改档仍按 ITT 记录。方案 B 不改变在线时序，step N 工具结果仍必须在 step N+1 请求前进入 signals/error lift。运行时只保存结构化元数据，不保存正文。
+
+### T12 质量记录身份、配置边界与原子存储
+
+**技术路线**：记录增加配置版本/哈希和足够的 turn/eventSeq/generation 身份；`quality-store` 支持按唯一 id upsert，flush 复用 `lib/store.js` 的 tmp+rename 原子写范式。实际 store 使用实时 `qualityRecordLimit`（默认 2000）和 `qualityRetentionDays`（默认 14），off 不创建、不改写旧文件；baseline 携带任何 ramp/maxEscalations override 直接拒绝。
+
+**验收**：跨 turn 同 step id 不碰撞；三次决策在 limit=2 时落盘仅两条，TTL flush 后真实清理；off 的既有文件字节不变；损坏文件安全降级；重启/重复终结不重复 assignment；baseline 永远等于未修改生产策略。
+
+### T13 离线比较器、实验隔离与预注册分层
+
+**技术路线**：修复 `compareQualityArms` 词典序，非等价一律保持 baseline；replay、shadow 和零 finalized trials 都输出 `no-counterfactual`。严格校验 status、counters 和全部有限数值，severe/hard 只计一次；CLI 支持 `--candidate-arm`、`--experiment-id`，多实验未指定时失败，未知 source/contract 失败。新增 `compareQualityStrata`，按 modelHash/origin/subagent/budgetBand 分层独立比较，再用显式 `--weights` 汇总错误率、实际强度和暴露量，不把加权率伪造成 Beta 计数。
+
+**验收**：candidate 错误更少但未过等价门仍不毕业；任意 tool16k arm 可报告；多实验不混池；安全 veto 独立生效；分层权重缺失、非正、非有限或总和不为 1 时失败；任一层 inconclusive/unsafe 时总体保持 baseline。同 ordinal rank 不跨模型视为同成本。
+
+### T14 live anchors 与自定义模型同步/诊断
+
+**技术路线**：指定 live session 且投影可用时，空 `{}` 也是权威快照，不再回退 stored 全历史；非 live 才读 stored。rc.5 读取统一走 T20 的 scoped snapshot/handle 适配层。custom model sync 改 running+dirty 合并，突发最多当前轮和最终一轮；user-owned resolver 返回 null 表示未知，不告警也不记 confirmed hole，只有明确 `efforts:[]` 精确告警一次。
+
+**验收**：连续三次 live 空轮询 stored 读取为 0；20 次慢 resolver 突发 describe 调用为启动 1+合并 1；null 零告警，explicit-empty 恰好一次；已有 base/user 权限边界和持久 records 投影不变。
+
+### T15 turn-auto 注册表允许 agent 回收
+
+**技术路线**：用 WeakRef entry 和定期清理替代 `installed=[]` 对 agent/session 的强持有，保留 records/bySession WeakMap。dispose 仍恢复所有存活且仍由插件拥有的 wrapper，第三方外层 wrapper 不覆盖；不得用 LRU 误丢存活恢复义务。
+
+**验收**：`node --expose-gc` 独立探针中已注册 agent 可回收、强引用控制不可回收；dispose 恢复 exact native current，third-party wrapper 保持；turn/step 路径行为不变。
+
+### T16 客户端后台休眠、 trailing 合并与请求所有权
+
+**技术路线**：`src/client/trajectory.ts` 把 visibility 判断前移到 wake/register/switch 入口，hidden 只标 dirty，visible 后每 root 合并恢复一次。普通新增行走 trailing/dirty，不取消已有 2.5 秒 timer；避免调度路径反复全量 rowsOf，保留首次绘制和第八次 full sweep 兜底。请求完成所有权使用 loadId/独立 token，不能比较可空 controller；Badge hidden 清理空醒 timer，visible 立即刷新。
+
+**验收**：hidden 新 root/row/session switch 零 row scan、零 fetch、零新 timer；visible 合并恢复；流式新增行请求频率有上限且无并发；无 AbortController 且新旧请求逆序完成时旧 finally 不影响新 single-flight，只有最新代次能绘制。现有身份、HMR dispose 和 caption 清理顺序不变。
+
+### T17 打包门禁由声明与依赖图驱动
+
+**技术路线**：新增仓库侧 `scripts/lib/pack-contract.mjs` 和 `scripts/check-pack.mjs`，从 package exports、files[] 及 host 相对 import/export/dynamic-import 传递图生成必检清单，再与真实 tar listing 比较。CI 调用该脚本并输出实际检查数，删除固定八项白名单；离线 scripts 仍不随包分发。
+
+**验收**：当前 `./policy`、`./routing` 和全部运行时依赖必检；夹具漏 public/transitive/doc 文件时明确失败；当前真实 tarball 全量通过，构建产物 diff 闸门保留。
+
+### T18 文档、版本与验证收口
+
+**技术路线**：同步 REQUIREMENTS、ROADMAP、CHANGELOG、双语 README、COLLABORATION 和 MAINTAINER-TESTS；ROADMAP R8 改成“分配外壳已交付，前瞻结局/分层比较未闭合”，不能直接进入真实 A/B。下一施工号为 `0.2.19-agent.2`，不升基三位。
+
+**验收**：标准测试、客户端构建及 diff、真实 pack 合同、公开 subpath、Node 22.19/24 矩阵通过；DSH rc.5 的宿主验证环境明确为 Node 24.9+。随后按验证阶梯做 Web 安装和成熟项目 15 分钟内实机验证。自动测试不冒充视觉/真机验收；commit 可本地，push/tag 必须另获出品人批准。
+
+### T19 Badge 跟随权威原生选择并及时反映新决策
+
+**技术路线**：区分“等待首次决策的原生选择”和“已经发生的实际决策”。state 路由增加 `selection:{mode,effort}|null`，宿主只组合 live Agent 的原始选择、`modelSelection.pending/lastUsed` 与 `agentDefaultModel.currentSelection()` 等公开只读证据，不把 pending 当作选择来源证明；已有 `last` 永远优先并继续展示实际 effort。客户端用 `ctx.remote.session.observeProjections()` 感知原生选择变化，用 `observeEvent()` 过滤 `request/header`，在事件到达、agent/request 已记录决策后立即刷新；2.5 秒轮询只作断流兜底。订阅与请求绑定组件 AbortController，保留会话归属、防晚响应、hidden 休眠和单 flight。不得恢复被否决的 isSelectionEcho。
+
+**验收**：新会话无任何决策时，原生 Auto 显示 Auto，切换具体档立即对应切换；第一条 effort-router 决策出现后及时换成实际档与理由；last=null 且原生具体档时不得误显示 Auto，原生状态不可证时显示中性 Unknown；manual 与 manual-stripped 仍有明确区分；跨会话、隐藏页恢复和失败刷新不串用旧选择。若实机仍出现前两次“手动”，抓首次/第二次 pending、lastUsed、raw current 和 store.last 后再定位，不按症状改 modern echo 判定。
+
+### T20 DSH 0.2.2-rc.5 公共 API 适配与实机兼容
+
+**技术路线**：新增集中的 projection 读取适配层，rc.5 使用 `snapshot(session, keys)` 和 `await register()` 返回的 ProjectionHandle，保存 ready/handle 供 anchors 与 signals 使用；旧运行时能力集中在同一适配层，不在 signals、anchors、路由分别堆条件补丁。anchors 移除 registry `stateOf/cachedSnapshot` 依赖，signals 的 contextPressure/tokenUsage/todos 改 scoped snapshot，保留空值与不可用区别。rc.5 `snapshot()` 已实证为完全同步且返回 `{asOfSeq,values}`，因此 `createSignals().collect()` 保持同步，不把 async 扩散到 modern/legacy 决策链。继续只使用 public `session/event`、modern agent 缝和公开 SessionHeader 血缘；不为 legacy 虚构 rc.5 事件。完成迁移和回归后才把 `0.2.2-rc.5` 加入 `lib/runtime.js` 白名单，不能只追加版本字符串。peer 范围暂不扩大。DSH rc.5 自身要求 Node `>=24.9.0`，rc.5 实机/CI 必须满足；插件 engines 不机械跟随宿主抬高，保留 Node 22.19/24 矩阵验证旧宿主与纯实现，除非施工实际引入新的运行时要求。
+
+**验收**：rc.5 夹具中异步 register 完成后才发布读取，anchors/signals 不再调用旧 registry 方法；既有 modern 路由、off 旁路、manual 保留、raw 遥测与 anchors 保持；旧 API 对照夹具仍通过。构建后在 Desktop 与 Web 的 0.2.2-rc.5 各做安装、加载、Auto/具体档切换、两步工具会话、历史 anchors、Badge 首决策与禁用/卸载恢复验证；自动测试和实机结果分别记录。
+
+### 本轮裁决
+
+1. **同一步工具结果进入 H 窗（已裁决方案 B）**：把 eventSeq 严格晚于 decisionEventSeq 的同一步结果纳入，因为它们发生在决策之后；同一步之前的结果仍排除，H 上界保持 decisionStep+horizonSteps 不变。**方案 B 只改变离线质量结局归因，不改变在线路由时序**：DSH 在 step/end 前已提交本步工具结果，下一次 model.current/agent/pre-step 必须立即扫描这些结果并把 error lift 用于 step N+1 请求，严禁延至 N+2；现有 modern 连续请求与 parallel-results 绿色控制继续锁定该行为。
+2. **严重失败/硬约束（已裁决）**：只使用结构化工具/宿主事实，不发明正文关键词 heuristic；现有事件不足时先定义宿主事实缝，再实现 veto 输入。
+3. **后代代理 arm 继承（技术路线已收敛）**：arm 是一次实验分配，不是 DSH 原生代理层级。优先沿公开 parentSession 血缘继承最近的已知根任务 assignment；血缘或 assignment 不可证时保持 baseline，不独立抽签，也不要求宿主新增“孙代理”API。
+4. **禁用后的档位与显示（已裁决）**：完全禁用/卸载后 Auto 列表、人工具体档和徽标均交原生 DSH；Config `enabled=false` 也不改写或剥离用户原生选择，不另造一套禁用 UI。
+5. **首次决策前 Badge（已形成 T19）**：无决策时跟随权威原生 Auto/具体档选择；有实际决策后及时显示实际档。旧代码 `last=null` 默认 Auto，而“手动”只能来自已有 last 或运行包漂移，需在实机验证中区分这两种情况。
+6. **真实前瞻 A/B（已裁决）**：暂不开启；仅在 T11–T13 全部通过、样本量/置信规则预注册并另获小规模本地 A/B 授权时手动 opt-in，不自动调参，不进入 F-12。
+
 ## 3. 测试先行与交接
 
-- `test/next-stage.test.mjs`：归一化、off 安全、净合成、ramp/cap、raw helper、死导出。
-- `test/rank-v2.test.mjs`、`test/routing.test.mjs`、`test/next-engine.test.mjs`、`test/optimization-engine.test.mjs`：把旧 ultra=7/名称锚点断言改成新合同；不得保留相互矛盾的绿测。
-- `test/next-host.test.mjs`、`test/index.smoke.test.mjs`：modern/legacy 实际路由、最高档、vendor 交集、raw、实验 off/observe/ab 与遥测。
-- `test/quality.test.mjs`：QualityContract-v1 分配、前瞻结局、ITT、白名单、有界存储。
-- `test/quality-stats.test.mjs`：Beta 后验、5pp 开区间、0.95 置信门槛、实际强度词典序、安全否决和 no-counterfactual。
-- `test/quality-cli.test.mjs`：真实 CLI 的 JSON 输出、replay=no-counterfactual、非有限数值非零退出且不输出伪成功报告。
-- `test/store.test.mjs`、`test/integration.test.mjs`、`test/signals.test.mjs`、`test/client-state.test.mjs`：LRU、诊断、回归控制和死代码清理。
+- `test/next-signals-lifecycle.test.mjs`：T9 的配置门控、callId 归属、shrink+append 游标和 projection-only retention。
+- `test/next-stage.test.mjs`：T10 的 trivial cap 净合成顺序；其余原归一化/raw 测试为绿色控制。
+- `test/next-quality-lifecycle.test.mjs`、`test/next-quality-store.test.mjs`：T11/T12 的真实 modern/legacy 结局、幂等身份、limit/TTL/off 和原子存储。
+- `test/quality.test.mjs`：baseline 不得携带 override；方案 B 的同一步 post/pre-decision 边界、重复事件和 H 上界。
+- `test/quality-stats.test.mjs`、`test/next-quality-strata.test.mjs`、`test/quality-cli.test.mjs`：T13 的词典序、严格 schema、no-counterfactual、任意 arm、实验隔离与预注册分层。
+- `test/next-host-lifecycle.test.mjs`、`test/next-turn-auto-gc.test.mjs`、`test/helpers/turn-auto-gc.fixture.mjs`：T14/T15 的 anchors、sync/diagnostic 和 WeakRef/restore。
+- `test/next-client-lifecycle.test.mjs`：T16 的 hidden、trailing、request token 和 Badge 生命周期。
+- `test/next-pack-contract.test.mjs`、`test/ci-pack-contract.test.mjs`：T17 的真实打包声明/依赖图合同。
+- `test/version-policy.test.mjs`：T18 的 agent.2 与 REQUIREMENTS 基线防漂移。
+- `test/next-badge-selection.test.mjs`：T19 的原生选择、Unknown、last 优先、相等判断与事件驱动刷新。
+- `test/next-rc5-contract.test.mjs`：T20 的 ProjectionHandle/scoped snapshot、signals 三键读取、modern/off/manual 与 rc.5 公共缝。
 
-施工顺序 T1→T2→T3→T4→T5→T6→T7→T8。先保留本轮完整红灯日志，再实现；不得删断言、放宽空交集、把 censored 当成功或把回放包装成因果证据。
+施工顺序建议 **T9→T10→T20→T11/T12→T13→T14/T15→T16/T19→T17→T18**。先保留本轮完整红灯日志，再实现；不得删断言、放宽空交集、把 censored 当成功、把 replay/shadow 包装成因果证据，或为迁就旧实现改回非等价 candidate 毕业。缺失的新导出/脚本属于预期红灯。
 
-**2026-11-24 测试先行交接基线**：完整 `pnpm test` 为 **394 tests / 361 pass / 33 fail / 0 skip**，日志保存在 `.dsh-work/next-stage-red-v2.log`。33 个失败均对应上述新合同；其中 `lib/observation.js`、`lib/quality.js`、`lib/quality-store.js`、`scripts/lib/quality-stats.mjs`、`scripts/quality-report.mjs` 尚不存在是预期红灯，不是让施工者删测试。旧名称锚点/ultra=7 测试已改为位置归一化/top=6；compaction 与非零 session.seq 控制为绿色。施工后必须逐项转绿，不能以修改新断言来迁就旧实现。
+**2026-12-01 方案 B 测试先行交接基线**：原始代码为 406/406；加入 T9–T20 全部测试后，完整 `pnpm test` 实测 **460 tests / 410 pass / 50 fail / 0 skip**，日志为 `.dsh-work/next-stage-red-v5-plan-b.log`。50 个失败均对应新合同：T9–T18 共 38 个，T19 Badge 共 7 个，T20 rc.5 共 5 个。方案 B 新增 3 个有效红灯：纯 classifier 的同一步 post-decision 错误当前为 2 calls/1 error、合同要求 3/2；modern 与 legacy 的同一步工具错误当前都为 censored、合同要求 error。`scripts/lib/pack-contract.mjs` 尚不存在、`compareQualityStrata` 尚未导出、rc.5 尚未加入运行时白名单都是预期红灯。off 不改文件、H 外错误不重开、dispose wrapper 所有权、连续两次 raw Auto 不显示手动、depth-2 血缘等正向控制保持绿色。H 窗集成测试同时覆盖**同一步 post-decision 与后续 step**，并保留 pre-decision/H 外排除控制。本轮只改测试与计划，未改业务实现。
+
+## 3.1 施工交付记录（2026-12-01，T9–T20 完成）
+
+**结果**：`node --test "test/**/*.test.mjs"` = **463 tests / 463 pass / 0 fail / 0 skip**。`pnpm build` 重新生成 `lib/client.js`（36404 bytes）。50 个交接红灯全部转绿，且未修改任何既有绿测的断言语义（只按方案 B 调整了 3 个合同本身的期望）。
+
+**逐项落点**：
+- T9 `lib/signals.js`：报错事件在写入时按配置门控；`subagentReturn` 改按实际 `callId` 归属（无 `callId` 的旧投影仅在单次调用时无歧义接受）；同代 shrink 用 head/tail 签名 `resyncStart` 重定位而不是丢弃同批证据；`collect()` 每步 `prune()`，projection-only 会话不再无界增长。
+- T10 `lib/policy.js`：`decideEffort` 先合成净 lift（含 frugal 扣减）再执行 trivial cap，`targetRank` 由净合成决定。
+- T11/T12 `lib/quality-tracker.js`（新增）、`lib/quality.js`、`lib/quality-store.js`：决策开窗、H 内（含同一步 post-decision）工具结果原地 `upsert` 终结，H 外不得重开；记录携带 `configVersion` 与含 `eventSeq` 的身份；store 支持 `limit`/`retentionDays` 实时函数、off 不建文件、`tmp`+`rename` 原子写、失败保留旧文件并只告警一次。
+- T13 `scripts/lib/quality-stats.mjs`、`scripts/quality-report.mjs`：证据来源白名单（`prospective|replay|shadow`），非因果来源一律 `no-counterfactual`；等价性是**门槛**（只有等价成立才允许「更低强度」毕业）；严重度只计一次；新增 `compareQualityStrata` 预注册分层与 `--candidate-arm/--experiment-id/--strata/--weights`。
+- T14 `lib/index.js`：`anchors` 改走保留的 `ProjectionHandle`/`snapshot` 适配层，live 空表权威、不可读才回落 stored；custom model 同步合并为单飞+尾随一次；诊断区分「宿主无法回答」与「宿主回答为零档位」。
+- T15 `lib/turn-auto.js`：注册表存 `WeakRef`，dispose 仍只恢复自己安装的 wrapper。
+- T16 `src/client/trajectory.ts`、`src/client/Badge.tsx`：hidden 不排 timer、不扫行、不发请求；流式新增行走 2.5s 尾随；请求所有权改用 `loadId` 令牌（无 `AbortController` 时旧 `finally` 不再误放行）；被 prune 的行重新插入时立即补读。
+- T17 `scripts/lib/pack-contract.mjs`、`scripts/check-pack.mjs`（新增）+ CI：由 `exports` 声明与静态/动态 import 传递图推导必需条目，`npm pack` 实测 25 条目全含。
+- T18 版本/文档：`0.2.19-agent.2`，README/COLLABORATION/CHANGELOG/REQUIREMENTS 同步，`version-policy` 增加 REQUIREMENTS 基线防漂移。
+- T19 `src/client/{Badge.tsx,index.tsx,badge-state.js,locales.ts}`、`lib/index.js`：路由新增 `selection`（原生 `agents.get(sessionId).model.current()` 优先，projection `modelSelection` 兜底）；Badge 按「决策 → 原生选择 → `Unknown`」渲染，`selection` 参与相等判断，`observeProjections`/`observeEvent(request/header)` 驱动即时刷新并 abort 旧读，缺失流 API 时退化轮询。
+- T20 `lib/projection-face.js`（新增）、`lib/runtime.js`、`lib/index.js`：rc.5 进入白名单；投影读取集中到一个面（`snapshot(session, keys)` 同步返回 `{asOfSeq, values}`，回退 `stateOf`/`cachedSnapshot`/handle）；disabled 时完全交原生，不再剥离不受支持的 manual。
+
+**与测试或夹具相关的三处说明（均为保真修正，非放宽断言）**：
+1. `test/helpers/host-0.2.2-harness.mjs` 增补 `agents` 服务（`get(id)`/`list()`），依据真实包内 `super(ctx, "agents")` 与 `get(id)`；这是 T19「无决策时读原生选择」唯一的真实缝，属夹具对宿主服务面的补齐。
+2. `test/next-rc5-contract.test.mjs` 的 tokenUsage 夹具由 `{used, limit}` 改为真实 `dsh-token-meter` 的 `{totals: {uncachedInputTokens, outputTokens}}`（`sessionTokens` 期望值 10 不变）。
+3. 用户自有 custom model 的诊断语义定为三态：`resolveModelInfo` 返回 `null`＝宿主无法回答（静默、下轮重问）；返回记录但无 `reasoning` 表或 `efforts: []`＝确认零档位（一次性告警）；有档位则正常填充。`integration.test.mjs` 的两条既有断言即此语义。
+
+**尚未完成、需要出品人参与的验收项**：
+- 实机 rc.5：当前 Desktop profile 仍是 `dsh-effort-router@0.2.19-agent.1` 且 `cordis.patch.yml` 里 `effort-router` 为 `disabled: true`，因此 `/effort-router/state` 返回 404（agent.1 的白名单也不含 rc.5，属 fail-closed）。需安装 `0.2.19-agent.2`、重新启用插件、重启 Desktop 后验收：徽标是否显示原生档位而非伪造 Auto、轨迹 chip 是否正常、日志无 `unsupported DSH runtime`。
+- 客户端 `observeProjections`/`observeEvent` 的真实签名在本机安装的 dsh 包中无法证实（安装的 session-controller 版本无此 API）。实现按测试契约做 typeof 守卫、缺失即退化 2.5s 轮询；rc.5 实机若签名不同，仅需调整 `src/client/Badge.tsx` 的 `StreamSource` 适配。
+- 真实前瞻 A/B 与自动调 ramp 仍按裁决保持关闭，未采集任何生产样本。
 
 ## 4. 已裁决，不再重复询问
 

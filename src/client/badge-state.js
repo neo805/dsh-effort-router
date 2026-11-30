@@ -17,10 +17,11 @@ export function badgeForSession(state, sessionId) {
  * The effort actually stamped on the request. The target tier is NOT a
  * fallback: `poisoned-unsupported` and unsupported schedules remove the field,
  * and painting their target as if it ran would misreport what the model saw.
+ * `auto` is the logical Auto, not a concrete level, so it renders as no suffix.
  */
 export function badgeEffortText(last) {
   if (!last || typeof last.effort !== 'string' || last.effort === '') return ''
-  return last.effort
+  return last.effort === 'auto' ? '' : last.effort
 }
 
 /** Same rendered decision? Avoids a re-render for every unchanged 2.5 s poll. */
@@ -31,6 +32,15 @@ export function sameBadgeState(left, right) {
     || left.ok !== right.ok
     || left.enabled !== right.enabled
     || left.showBadge !== right.showBadge) return false
+  // The native selection is displayed while `last` is null, so a native change
+  // must repaint even when no decision was recorded.
+  const leftSelection = left.selection || null
+  const rightSelection = right.selection || null
+  if (leftSelection !== rightSelection) {
+    if (!leftSelection || !rightSelection) return false
+    if (leftSelection.mode !== rightSelection.mode
+      || leftSelection.effort !== rightSelection.effort) return false
+  }
   const a = left.last
   const b = right.last
   if (a === b) return true

@@ -11,6 +11,8 @@ test('CI release gate inspects the packed artifact, not only working-tree paths'
   assert.match(workflow, /lib\/client\.js/)
   assert.match(workflow, /cordis\.patch\.yml/)
   assert.match(workflow, /THIRD_PARTY_NOTICES\.md/)
+  assert.match(workflow, /scripts\/check-pack\.mjs/,
+    'the packed listing must be checked against exports and the runtime import graph, not a fixed hand-maintained subset')
 })
 
 test('CI keeps the supported runtime matrix and bundle drift gate', () => {

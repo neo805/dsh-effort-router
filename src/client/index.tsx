@@ -31,9 +31,22 @@ import { ROUTE_KIND, RouteRow, routeRowDefinition } from './annotations'
 /** Services every surface needs; feature services are optional-injected below. */
 export const inject = ['slots', 'locale']
 
+/**
+ * The host's public per-session streams (projection changes + durable events),
+ * when this build offers them. Resolved ONCE so the Badge subscription effect
+ * keeps one identity across renders; an older build simply polls.
+ */
+function sessionWatch(ctx: any) {
+  const session = ctx && ctx.remote ? ctx.remote.session : undefined
+  if (!session || typeof session !== 'object') return undefined
+  const streams = typeof session.observeProjections === 'function' || typeof session.observeEvent === 'function'
+  return streams ? session : undefined
+}
+
 export function apply(ctx: any) {
   ctx.effect(() => ensureStyles(), 'effort-router: styles')
   const t: (key: string) => string = ctx.locale.bind(NS)
+  const watch = sessionWatch(ctx)
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'effort-router: dictionaries')
 
@@ -43,7 +56,9 @@ export function apply(ctx: any) {
     id: 'effort-router:badge',
     order: 30,
     locale: NS,
-    inject: (sessionId: string) => ({ sessionId, t }),
+    // `watch` makes a native pick or a stamped header repaint the pill at once;
+    // without it the badge falls back to its visible-tab poll.
+    inject: (sessionId: string) => ({ sessionId, t, watch }),
   }, Badge))
 
   // 2. Native trajectory hoisting (DOM projection; no host package touched) ----

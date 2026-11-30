@@ -4,6 +4,75 @@ All notable changes to dsh-effort-router are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.19-agent.2] - 2026-12-01
+
+Evidence-integrity release: every claim the router made about its own quality now
+has to survive a counterfactual, the signal tracker attributes events to the call
+that produced them, and the plugin runs unchanged on DSH 0.2.2-rc.5. No default
+ramp, frugal weight, escalation cap or vocabulary changed; the routing decisions
+themselves are the ones `0.2.19-agent.1` produced, except where a bug was
+measured.
+
+### Fixed
+
+- **Subagent returns are attributed to the call that returned.** A `subagent`
+  tool result now bumps the evidence window only when its `callId` matches a
+  subagent call observed in this generation (one ambiguous legacy projection may
+  still claim the single call it cannot identify), instead of any tool result
+  while one was pending.
+- **A re-enabled config no longer replays the returns it missed.** The gate is
+  evaluated when the evidence is written, so turning `subagentEvidence` off and
+  on again cannot release a queued bump.
+- **Same-generation projection shrink resynchronizes instead of skipping.**
+  Truncating history and appending a new suffix in the same batch used to skip
+  the suffix; the tracker now resynchronizes on head/tail overlap and keeps
+  scanning.
+- **Signal retention runs on every collection**, so a session that never claims a
+  turn (projection-only) cannot grow the per-session maps without bound.
+- **The trivial-origin cap sees the NET lift.** It used to clamp the error channel
+  before the volume channel and the frugal demotion were applied, which made the
+  cap fire on the wrong sum.
+
+### Changed
+
+- **Quality records finalize instead of staying censored.** A decision opens a
+  window at `decisionStep` and closes it at `decisionStep + horizonSteps`; tool
+  results with `step >= decisionStep && eventSeq > decisionEventSeq` (same-step
+  post-decision included) are counted and the row is upserted as
+  `clean`/`error`/`censored` by id. `severe`/`hard` outcomes count once, are
+  schema-validated (`unknown status`, non-finite or negative counters fail
+  closed), and records carry the `configVersion` they were produced under.
+- `baseline` may not override `briefRamp`/`toolRamp`/`maxEscalations`; the store
+  is lazy (off mode touches no file), bounded live by `qualityRecordLimit` and
+  `qualityRetentionDays`, writes `tmp` + rename atomically, and supports `upsert`.
+- **Comparison refuses to manufacture evidence.** `replay`/`shadow`, a
+  fully censored experiment and an all-zero-trial arm are all reported as
+  `comparable: false` / `no-counterfactual`; safety vetoes still win; equivalence
+  is a GATE, so a candidate with fewer errors but a wider posterior is no longer
+  accepted, and `--strata/--weights` compares preregistered strata separately
+  instead of pooling heterogeneous rows.
+- `scripts/quality-report.mjs` gained `--candidate-arm`, `--experiment-id`,
+  `--strata`, `--weights`, and rejects unknown sources/contracts and mixed
+  experiments.
+- **DSH 0.2.2-rc.5 is contract-verified.** Projection state is read through one
+  adapter (`lib/projection-face.js`) that prefers the retained registered handle
+  and its synchronous `snapshot`, falling back to the older `stateOf`/`cachedSnapshot`
+  surface; an empty LIVE anchors table is authoritative (no stored-history fold),
+  and `enabled: false` now leaves the native selection completely untouched,
+  including a manual level the host does not advertise.
+- The custom-model fill coalesces a settings burst into the in-flight pass plus
+  one trailing latest-state pass, and a resolver that cannot answer (`null`) is
+  silent instead of being reported as a model with zero reasoning levels.
+- `turn-auto` keeps its wrapper registry in `WeakRef`s, so an Agent the host has
+  dropped is collectable; `dispose()` still restores the exact native accessor.
+- The client sleeps hidden roots, polls streamed rows on a trailing timer without
+  re-scanning every row, owns its `AbortController` (an old request can no longer
+  release a newer single-flight), and the Badge renders the native selection
+  (including "unknown") from public projection/header revisions before the first
+  decision.
+- CI checks the packed tarball against `exports` plus the transitive runtime
+  import graph (`scripts/check-pack.mjs`) instead of a hand-maintained list.
+
 ## [0.2.19-agent.1] - 2026-11-25
 
 Calibration and generality release: the drift engine no longer depends on the

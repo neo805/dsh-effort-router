@@ -31,10 +31,13 @@ jobs:
       - name: bundle diff
         shell: bash
         run: git diff --exit-code -- lib/client.js
-      # Pack must keep every artifact the manifest promises (files[]). A
-      # working-tree existence check cannot catch a file that files[] silently
-      # drops from the published tarball, so pack the real artifact, read its
-      # listing, and assert every promised file is inside it.
+      # Pack must keep everything the manifest promises — the public `exports`
+      # subpaths AND the transitive runtime import graph. A working-tree
+      # existence check cannot catch a module that the tarball silently omits,
+      # so pack the real artifact, read its listing, and check it against the
+      # derived contract (scripts/lib/pack-contract.mjs) instead of a
+      # hand-maintained subset. That derivation is what covers lib/index.js,
+      # lib/client.js, cordis.patch.yml and THIRD_PARTY_NOTICES.md.
       - name: pack contents
         shell: bash
         run: |
@@ -50,26 +53,5 @@ jobs:
           # GNU tar (ubuntu) and bsdtar (windows-latest) both print a gzip
           # listing for -tzf; no bsdtar-only flags are used.
           tar -tzf "$TGZ" > "$PACK_DIR/contents.txt"
-          PACK_LIST="$PACK_DIR/contents.txt" node - <<'NODE'
-          const { readFileSync } = require('node:fs')
-          const entries = new Set(
-            readFileSync(process.env.PACK_LIST, 'utf8').split(/\r?\n/).filter(Boolean),
-          )
-          const required = [
-            'package/lib/index.js',
-            'package/lib/client.js',
-            'package/cordis.patch.yml',
-            'package/README.md',
-            'package/README.zh.md',
-            'package/CHANGELOG.md',
-            'package/LICENSE',
-            'package/THIRD_PARTY_NOTICES.md',
-          ]
-          const missing = required.filter((entry) => !entries.has(entry))
-          if (missing.length > 0) {
-            console.error('::error::tarball is missing ' + missing.join(', '))
-            process.exit(1)
-          }
-          console.log('packed artifact: ' + entries.size + ' entries, all manifest files present')
-          NODE
+          PACK_LIST="$PACK_DIR/contents.txt" node scripts/check-pack.mjs
       - run: node --test "test/**/*.test.mjs"

@@ -70,6 +70,12 @@ test('QualityContract-v1 config is opt-in and arms accept only scheduling overri
     ])), /unsupported|override|field/i)
   }
   assert.throws(() => parseQualityArms('[{"id":"candidate","weight":1}]'), /baseline/)
+  for (const override of [{ briefRamp: [1] }, { toolRamp: [1] }, { maxEscalations: 1 }]) {
+    assert.throws(() => parseQualityArms(JSON.stringify([
+      { id: 'baseline', weight: 1, ...override },
+      { id: 'candidate', weight: 1 },
+    ])), /baseline|override/i, 'the baseline must remain the unmodified production policy')
+  }
 })
 
 test('QualityContract-v1 assignment is stable before outcomes and inherited by children', () => {
@@ -103,13 +109,17 @@ test('QualityContract-v1 candidate derivation cannot mutate safety settings or t
   assert.deepEqual(base.toolRamp, [48000, 128000])
 })
 
-test('QualityContract-v1 outcome uses only new tool errors inside the fixed forward window', () => {
+test('QualityContract-v1 outcome includes same-step post-decision errors without extending H', () => {
   const outcome = classifyQualityOutcome({
     decisionStep: 3,
     decisionEventSeq: 40,
     horizonSteps: 1,
     batches: [
-      { step: 3, results: [{ eventSeq: 41, error: true }] },
+      { step: 3, results: [
+        { eventSeq: 39, error: true },
+        { eventSeq: 40, error: true },
+        { eventSeq: 41, error: true },
+      ] },
       { step: 4, results: [
         { eventSeq: 42, error: false },
         { eventSeq: 43, error: true },
@@ -119,8 +129,8 @@ test('QualityContract-v1 outcome uses only new tool errors inside the fixed forw
     ],
   })
   assert.deepEqual(outcome, {
-    status: 'error', toolCalls: 2, toolErrors: 1, severeFailures: 0, hardViolations: 0,
-  }, 'same-step/old errors, duplicate events and H+1 errors are excluded')
+    status: 'error', toolCalls: 3, toolErrors: 2, severeFailures: 0, hardViolations: 0,
+  }, 'same-step pre-decision, old, duplicate and H+1 errors are excluded; post-decision errors count')
 
   assert.equal(classifyQualityOutcome({
     decisionStep: 3, decisionEventSeq: 40, horizonSteps: 1,

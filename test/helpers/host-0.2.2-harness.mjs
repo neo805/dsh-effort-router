@@ -170,6 +170,17 @@ export function createModernHost(options = {}) {
   })
   if (!services.has('webServer')) services.set('webServer', { register() { return () => {} } })
   if (typeof services.get === 'function' && !services.get('sessions')) services.set('sessions', { list: () => [...agents].map((agent) => agent.session) })
+  // The real host exposes the AgentRegistry as the `agents` service
+  // (`super(ctx, "agents")` in @deepseek-ai/dsh-agent, `get(id)` → live Agent).
+  // Modelling the same boundary lets a reader resolve a session's native
+  // selection from its live Agent instead of guessing it from projections.
+  if (typeof services.get === 'function' && !services.get('agents')) services.set('agents', {
+    get(id) {
+      for (const agent of agents) if (agent.id === id) return agent
+      return undefined
+    },
+    list() { return [...agents] },
+  })
 
   const ctx = {
     logger,

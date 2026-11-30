@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>effort-router 连续强度与多 ramp 扩展调查（2026-11-23）</title>
+<style>
+  :root{
+    --fg:#1c1f23; --muted:#5c6672; --line:#d8dee6; --bg:#f7f8fa; --card:#fff;
+    --accent:#2f6feb; --warn:#b45309; --bad:#b91c1c; --ok:#166534;
+    --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.62 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  main{max-width:1120px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:27px;line-height:1.3;margin:0 0 6px}
+  h2{font-size:20px;margin:44px 0 10px;padding-bottom:6px;border-bottom:2px solid var(--line)}
+  h3{font-size:16px;margin:26px 0 8px}
+  p{margin:9px 0}
+  .sub{color:var(--muted);font-size:13.5px}
+  .meta{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 0;font-size:13px;color:var(--muted)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:14px 0}
+  .verdict{border-left:5px solid var(--accent)}
+  .verdict.warn{border-left-color:var(--warn)}
+  .verdict.bad{border-left-color:var(--bad)}
+  .verdict.ok{border-left-color:var(--ok)}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13.5px;background:var(--card)}
+  th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  th{background:#eef1f5;font-weight:600;white-space:nowrap}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  code,pre{font-family:var(--mono);font-size:12.5px}
+  code{background:#eef1f5;border-radius:4px;padding:1px 4px}
+  pre{background:#1e2530;color:#e6edf3;border-radius:8px;padding:14px 16px;overflow:auto;line-height:1.5}
+  pre .k{color:#79c0ff} pre .s{color:#a5d6ff} pre .c{color:#8b949e}
+  .tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:#eef1f5;color:var(--muted)}
+  .tag.ok{background:#e7f5ec;border-color:#b7dfc2;color:var(--ok)}
+  .tag.warn{background:#fdf1e3;border-color:#f3d1a5;color:var(--warn)}
+  .tag.bad{background:#fbe9e9;border-color:#f2b8b8;color:var(--bad)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  @media (max-width:820px){.grid2,.grid3{grid-template-columns:1fr}}
+  .hist{display:flex;align-items:flex-end;gap:10px;height:150px;margin:10px 0 0}
+  .hist .b{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+  .hist .bar{background:var(--accent);border-radius:4px 4px 0 0;min-height:2px}
+  .hist .bar.mut{background:#9aa7b6}
+  .hist .lab{font-size:11.5px;text-align:center;color:var(--muted);margin-top:5px}
+  .hist .v{font-size:11.5px;text-align:center;color:var(--fg);margin-bottom:2px}
+  ul{margin:8px 0 8px 20px;padding:0}
+  li{margin:4px 0}
+  .note{font-size:13px;color:var(--muted);border-left:3px solid var(--line);padding-left:12px;margin:12px 0}
+  .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+  .kpi div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+  .kpi b{display:block;font-size:22px;font-variant-numeric:tabular-nums}
+  .kpi span{font-size:12px;color:var(--muted)}
+  @media (max-width:820px){.kpi{grid-template-columns:repeat(2,1fr)}}
+  .toc{columns:2;font-size:13.5px}
+  @media (max-width:820px){.toc{columns:1}}
+  .toc a{color:var(--accent);text-decoration:none}
+  .small{font-size:12.5px}
+  .right{text-align:right}
+</style>
+</head>
+<body>
+<main>
+
+<h1>effort-router 连续强度与多 ramp 扩展调查</h1>
+<p class="sub">只读、可复现的参数证据调查：证据通道的 K（分辨率）、S（最大名义跨度）、T（阈值）能否由历史遥测确定</p>
+<div class="meta">
+  <span>报告日期：2026-11-23</span>
+  <span>代码基线：git HEAD <code>21d8d06</code>（0.2.19-agent.0）</span>
+  <span>性质：观察性分析，不含实机 A/B</span>
+  <span>不改生产代码 / 不提交</span>
+</div>
+
+<div class="card verdict">
+<h2 style="margin-top:0;border:0;padding:0">结论摘要：数据能否决定 K、S、T</h2>
+<p><b>能决定 T 的位置。</b>阈值落在哪、每档吃进多少样本、把 +2 从 1600 前移到 800 会发生什么，历史台账都能给出方向与量级，并在留出集上复现排序。</p>
+<p><b>不能决定 S（最大名义跨度）在本数据支持之外。</b>台账里 <code>briefVolume</code> 最大 5765、<code>toolVolume</code> 最大 61119；凡是需要 <code>&gt;64000</code> 才触发的档位，样本量为 0。723 个候选配置在本台账上只产生 454 种不同的结果签名，合并点正是“尾部档位从不触发”与“新增跨度被 ceiling 吸收”这两类。</p>
+<p><b>不能决定 K 的增量信息。</b>当前引擎在决策末端做 <code>Math.round</code>，目标强度最终只有 6 个整数取值。整数坐标下把 K 从 2 提到 3 而不动跨度，实测只改变 0.11% 的决策（3 行，且正是重放器不一致的那 3 行）；“只提分辨率”在这套坐标上是一个空操作。</p>
+<p class="note" style="border:0;padding:0;margin:10px 0 0">一句话：<b>历史数据足以裁决“阈值怎么放”，不足以裁决“跨度该多大”，更不足以裁决“更高强度是否更好”。</b>后者必须靠实机 A/B。</p>
+</div>
+
+<div class="kpi">
+  <div><b>2,641</b><span>可用 Auto 决策（177 会话）</span></div>
+  <div><b>4.93%</b><span>名义升档最终落到档位的比例</span></div>
+  <div><b>83.6%</b><span>子代理决策被 frugal −1 覆盖</span></div>
+  <div><b>0%</b><span>hard 起点上新增升档的实现率</span></div>
+</div>
+
+<h2 id="q">研究问题逐条回答</h2>
+<table>
+<thead><tr><th style="width:34%">问题</th><th>结论</th><th class="num">关键数字</th></tr></thead>
+<tbody>
+<tr><td>Q1 是否有死区 / 过度压缩 / 过早顶档 / 高强度余量浪费</td><td>四者都存在，但主因不同：<b>死区</b>在 tool 通道（当前阈值仅 0.23% 触发）；<b>过度压缩</b>来自末端 <code>Math.round</code>（只有 6 个取值，60.4% 落在 2 档）；<b>过早顶档</b>主要不是证据造成，而是 hard 起点=6（顶档中 63/101 来自起点）；<b>余量浪费</b>来自 frugal −1 与 ceiling，名义升档只有 4.93% 变成档位。</td><td class="num">4.93% / 83.6% / 1.4%</td></tr>
+<tr><td>Q2 增加 rung 是否提供稳定增量</td><td>不提供。<b>整数坐标</b>下 K=3 不动跨度 = 空操作（0.11% 翻转，且全是重放误差行）；<b>连续坐标</b>下 K=3、S=2 的 canonical 结果与 K=2、T=[400,800]、S=2 完全相同——第三个 rung 的 36 行在 +2 时已全部触顶。</td><td class="num">0.11% / 0 行边际</td></tr>
+<tr><td>Q3 tool/brief 最大名义跨度应为 +3/+4/+5/+6？</td><td><b>数据只支持到 +2，且 +2 的那一档本身在 tool 上 0 样本。</b>brief 的第三档（&gt;1600）36 行，100% 已被 ceiling 吞掉；tool 的 32k–64k 只有 50 行且 100% 被 frugal 抵消，&gt;64k 无样本。+4～+6 没有任何尾部支持。</td><td class="num">36 行 / 50 行 / 0 行</td></tr>
+<tr><td>Q4 “最大 +3” vs “仍 +2、只提分辨率”</td><td>两者在<b>当前引擎</b>下都不改变分布形状：前者可被等价改写为“把 +2 阈值从 1600 前移到 800”（K=2、S=2），后者是空操作。<b>差异只体现在被舍入丢弃的连续坐标上</b>，不体现在宿主实际拿到的档位。</td><td class="num">翻转 12.57% vs 0.11%</td></tr>
+<tr><td>Q5 多少名义升档被钳制</td><td>总体实现率 4.93%：ceiling 吃掉 0.117、frugal 吃掉 0.836、cap 只吃 0.005。分层：根代理 57.9%、子代理 −1.0%、hard 起点 −53.6%。</td><td class="num">57.9% / −1.0% / −53.6%</td></tr>
+<tr><td>Q6 通道是否重复表达同一复杂度</td><td>有相关性但<b>不是总强度失控</b>：66.5% 的错误行同时带 volume 升档，13.6% 的行两个通道同时为正；而 cap 只影响 0.5% 的行。真正的叠加问题被 <code>max(brief,tool)</code> 与 cap 挡住了，剩下的是 frugal 与 ceiling 对总强度的系统性削减。</td><td class="num">66.5% / 0.5%</td></tr>
+<tr><td>Q7 结论在根/子、宿主、任务族、时间段、起点间是否一致</td><td><b>不一致，且方向随分层反转。</b>tool 16k 阈值在任务族 F4be5eb 上 0.11% 翻转、在 F4d8021 上 15.95%；brief 中档在 F4be5eb 上 17.6%、在 F3de3b5 上 0.45%。留出集只复现“排序”，不复现“量级”。</td><td class="num">0.11% vs 15.95%</td></tr>
+</tbody>
+</table>
+
+<h2 id="toc">目录</h2>
+<div class="toc">
+<a href="#s1">1. 数据与血缘复核</a><br>
+<a href="#s2">2. 当前策略的实测形态</a><br>
+<a href="#s3">3. 阈值支持度与尾部</a><br>
+<a href="#s4">4. 候选设计（K/S/T 与 lift 公式）</a><br>
+<a href="#s5">5. 候选结果：分布、翻转、钳制</a><br>
+<a href="#s6">6. 名义 lift 与实际 realized lift</a><br>
+<a href="#s7">7. 稳定性：划分、任务族、时间、聚类 bootstrap</a><br>
+<a href="#s8">8. 可识别性与行为等价类</a><br>
+<a href="#s9">9. Pareto 前沿</a><br>
+<a href="#s10">10. 三类结论与精确配置</a><br>
+<a href="#s11">11. 下一轮遥测需求</a><br>
+<a href="#s12">12. 本研究不能回答的问题</a><br>
+<a href="#s13">13. 复现步骤与产物</a>
+</div>
+
+<h2 id="s1">1. 数据与血缘复核</h2>
+
+<h3>1.1 台账与原始语料的对应关系</h3>
+<table>
+<thead><tr><th>项目</th><th class="num">值</th><th>说明 / 过滤条件</th></tr></thead>
+<tbody>
+<tr><td>代码基线</td><td class="num"><code>21d8d06</code></td><td>0.2.19-agent.0；<code>lib/</code> 未修改，工作区所改均为 docs 与 test</td></tr>
+<tr><td>台账原始记录</td><td class="num">4,130</td><td>3 个 profile 的 <code>.effort-router/state.json</code>（<code>recent[]</code> + <code>last</code>）</td></tr>
+<tr><td>去重后</td><td class="num">3,838</td><td>按 <code>session|at</code> 去重，去掉 292 条重复（<code>last</code> 与 <code>recent</code> 末条重叠）</td></tr>
+<tr><td>Auto 决策</td><td class="num">2,647</td><td><code>mode==='auto'</code>；另有 1,191 条 manual 不参与</td></tr>
+<tr><td>可复算行</td><td class="num">2,641</td><td>再要求 <code>targetRank != null</code>；排除 6 条 2026-10-24/25 的旧格式记录（单列，见 1.4）</td></tr>
+<tr><td>会话</td><td class="num">177</td><td>181 个 Auto 会话中 4 个只有被排除的 null 行</td></tr>
+<tr><td>时间窗</td><td class="num">30 天</td><td>2026-10-24T13:03Z ～ 2026-11-22T17:53Z</td></tr>
+<tr><td>原始会话文件</td><td class="num">1,450</td><td><code>$DSH_HOME/sessions</code> 下 1,456 个 zstd 文件，6 个无 session 头</td></tr>
+<tr><td>台账 ↔ 原始会话匹配</td><td class="num">181 / 181</td><td><b>100% 命中</b>，无孤立台账行、无“决策早于会话创建”</td></tr>
+</tbody>
+</table>
+
+<p>会话头提供了台账里没有的三个维度：<code>parentSession</code>、<code>delegationDepth</code>、cwd 任务族。台账里 177 个会话 = <b>39 个根会话 + 142 个子代理会话</b>，子代理分布在 <b>15 个父会话</b>之下，其中<b>单个父会话下挂了 103 个并行子代理</b>。这直接决定了聚类方式：11-13 那一天的 1,731 条决策不是 104 个独立实验，而是<b>一次 fan-out 的重复</b>。因此本报告的 bootstrap 以“父会话”为簇（50 个簇），而不是以会话为簇。</p>
+
+<table>
+<thead><tr><th>任务族（cwd 哈希）</th><th class="num">决策行</th><th class="num">会话</th><th>备注</th></tr></thead>
+<tbody>
+<tr><td><code>F4be5eb</code></td><td class="num">1,774</td><td class="num">109</td><td>主导族，含 11-13 fan-out；决策强度均值最低（2.14）</td></tr>
+<tr><td><code>F3de3b5</code></td><td class="num">446</td><td class="num">27</td><td>均值 3.71，tool 通道活跃</td></tr>
+<tr><td><code>F4d8021</code></td><td class="num">357</td><td class="num">36</td><td>均值 4.15，tool 阈值最易触发</td></tr>
+<tr><td><code>F931e5e</code></td><td class="num">59</td><td class="num">7</td><td>小族，仅作留一验证</td></tr>
+<tr><td><code>Ffec19d</code></td><td class="num">11</td><td class="num">2</td><td>样本过小，不单独下结论</td></tr>
+</tbody>
+</table>
+<p class="note">任务族以 cwd 目录名的哈希表示，报告中不出现任何目录名、会话正文或工具参数正文。原始会话只读取会话头与结构化计数，未导出任何提示词。</p>
+
+<h3>1.2 重放保真与失败样本</h3>
+<p>用当前 HEAD 的 <code>decideEffort</code> 语义逐行复算 2,641 行，<b>2,638 行一致（99.89%）</b>。3 行不一致，全部是同一形态：<code>weightedErrors = 1.8</code>（日志两位小数）、<code>frugal = true</code>，重放比日志高 1 档。原因是运行时原始加权值略低于 1.8、日志四舍五入到 1.8，重放器读到 1.8 便跨过了阈值。这 3 行分属 3 个会话，占 0.11%。</p>
+<p>这与本项目的 D2 结论一致，但需要把方向说清楚：<b>D2 不是“阈值需要 ε”，而是“日志精度不足以逐位复算”。</b>精确的 <code>1+0.8</code> 双精度值恰等于字面 1.8，所以日志写 1.8 本身不构成分叉；分叉发生在原始值 &lt; 1.8 却被写成 1.8 的行上。本轮按以下方式处理，未伪造任何 raw 值：</p>
+<ul>
+<li>主分析使用日志 observed 值（<code>weightedErrors</code> / <code>weightedRepeats</code>），这是引擎当时真实看到的输入的唯一可得近似；</li>
+<li>另做“边界敏感性”：把恰好落在 1.8 / 2.4 上的 36 行（27 + 9）按“原始值可能低于阈值”重算；<b>evidence 变化 0 行、档位变化 0 行</b>——因为这些行同时受 frugal 与 ceiling 约束；</li>
+<li>36 行边界样本在产物中单列（<code>data/replay.json</code> 的 <code>d2Boundary</code>），可追溯。</li>
+</ul>
+<p><code>weightedRepeats</code> 的最大观测值为 3.0，恰好没有落在 2.4 上的行，所以重复阈值在本台账里没有边界问题。</p>
+
+<h3>1.3 台账的两处结构性偏差（必须进入限制说明）</h3>
+<ul>
+<li><b>20 条上限截断</b>：store 每会话只留 20 条，177 个会话中 <b>76 个正好 20 条</b>。长会话的尾部决策缺失，会话内序列分析（抖动、反向切换）按“已记录序列”计算，不代表完整轨迹。</li>
+<li><b>briefVolume 的 2× 现象</b>：<code>briefVolume / 最新简报有效量</code> 的中位数为 2，1,585 行恰好等于 2.00，379 行恰好 1.00。<b>本轮不把它当作缺陷前提，也不修正</b>：证据通道的输入就该按引擎实际看到的 <code>briefVolume</code> 建模。它意味着 brief 通道在大多数行记录的是“窗口内两条简报的有效量之和”，因此 <code>briefVolume</code> 的两个主簇（455 与 910）本质上是<b>出现次数</b>的簇，而不是文本长度的连续分布。这一点会直接影响阈值解释（见 §3）。</li>
+</ul>
+
+<h3>1.4 显式 ultra / rank7 与旧格式行</h3>
+<p>台账中<b>没有</b> <code>ultra</code> 或 <code>targetRank = 7</code> 的记录；<code>targetRank</code> 的取值集合为 {1,2,3,4,5,6}，max effort 全部映射到 6 档。6 条 <code>targetRank</code> 缺失的旧格式行（2026-10-24/25，coreprobe）保留了 <code>tier</code> 字段但无 rank，无法复算，<b>已排除并在此单列</b>，未做静默清洗或补值。</p>
+
+<h2 id="s2">2. 当前策略的实测形态</h2>
+
+<div class="grid2">
+<div class="card">
+<h3 style="margin-top:0">目标强度分布（当前策略，n = 2,641）</h3>
+<div class="hist">
+  <div class="b"><div class="v">5.45%</div><div class="bar" style="height:9%"></div><div class="lab">1</div></div>
+  <div class="b"><div class="v">60.43%</div><div class="bar" style="height:100%"></div><div class="lab">2</div></div>
+  <div class="b"><div class="v">9.77%</div><div class="bar" style="height:16%"></div><div class="lab">3</div></div>
+  <div class="b"><div class="v">10.26%</div><div class="bar" style="height:17%"></div><div class="lab">4</div></div>
+  <div class="b"><div class="v">10.26%</div><div class="bar" style="height:17%"></div><div class="lab">5</div></div>
+  <div class="b"><div class="v">3.82%</div><div class="bar" style="height:6%"></div><div class="lab">6</div></div>
+</div>
+<p class="small" style="margin-top:14px">均值 2.709，sd 1.263，p10/p50/p90 = 2/2/5，<b>不同取值 6 个</b>，低强度（≤2）65.88%，顶档 3.82%。</p>
+</div>
+<div class="card">
+<h3 style="margin-top:0">均值 2.71，但结构是两组人</h3>
+<table style="margin:6px 0 0">
+<thead><tr><th>分层</th><th class="num">n</th><th class="num">均值</th><th class="num">顶档</th><th class="num">frugal</th></tr></thead>
+<tbody>
+<tr><td>根代理</td><td class="num">432</td><td class="num">3.567</td><td class="num">21.53%</td><td class="num">0%</td></tr>
+<tr><td>子代理</td><td class="num">2,209</td><td class="num">2.541</td><td class="num">0.36%</td><td class="num">100%</td></tr>
+<tr><td>standard 起点</td><td class="num">1,987</td><td class="num">2.090</td><td class="num">0%</td><td class="num">88.7%</td></tr>
+<tr><td>engineering 起点</td><td class="num">435</td><td class="num">4.239</td><td class="num">8.74%</td><td class="num">64.8%</td></tr>
+<tr><td>hard 起点</td><td class="num">219</td><td class="num">5.288</td><td class="num">28.77%</td><td class="num">74.9%</td></tr>
+</tbody>
+</table>
+<p class="small" style="margin-top:8px">同一个“均值 2.7”之下，根代理与子代理的机制完全不同：根代理没有降档，21.5% 已经顶档；子代理 100% 被降 1 档，顶档只有 0.36%。</p>
+</div>
+</div>
+
+<h3>2.1 死区、过度压缩、过早顶档、余量浪费</h3>
+<table>
+<thead><tr><th style="width:20%">症状</th><th>实测</th><th>机制</th></tr></thead>
+<tbody>
+<tr><td>死区</td><td>当前 toolRamp <code>[48000,128000]</code> 只触发 <b>6/2,641 = 0.23%</b>（第二档 0 行）。根代理中越过 16,000 的 13 行<b>全部已在 6 档</b>，新增升档被 ceiling 吞掉。briefRamp <code>[400,1600]</code> 第一档吃掉 69.6%，第二档只剩 1.36%。</td><td>阈值是绝对 token 量，而 <code>toolVolume</code> 的 p90 只有 10,501；阈值本身落在分布的极尾。</td></tr>
+<tr><td>过度压缩</td><td>连续坐标 0～6 只落出 <b>6 个整数值</b>；60.4% 的行在 2 档；3 档只占 9.8%。</td><td>决策末端 <code>Math.round</code> 把小数目标强度压回整数，K/S 的细分在宿主侧不可见。</td></tr>
+<tr><td>过早顶档</td><td>顶档 101 行中 63 行来自 hard 起点直接=6，38 行是 engineering + lift 触顶（全部 38 行为 engineering，standard 起点 0 行触顶）。</td><td>不是证据过强，而是 <b>起点=6 与 ceiling=6 重合</b>；hard 分类一旦命中，任何升档都无处可去。</td></tr>
+<tr><td>余量浪费</td><td>名义升档 0.975/行，实现 0.048/行（<b>4.93%</b>）；子代理为 <b>−1.0%</b>，hard 起点为 <b>−53.6%</b>。</td><td>frugal −1 在 83.6% 的行上生效；ceiling 在 8.0% 的行上生效；cap 只在 0.5% 的行上生效。</td></tr>
+</tbody>
+</table>
+
+<h3>2.2 通道重叠与总强度</h3>
+<p>把通道拆开看（当前策略）：volume 通道为正 1,845 行（69.9%），错误/事件通道为正 538 行（20.4%），两者同时为正 358 行（13.6%），两者都为零 616 行（23.3%）。条件概率 <b>P(volume&gt;0 | errors&gt;0) = 66.5%</b>、P(errors&gt;0 | volume&gt;0) = 19.4%。</p>
+<p>这说明两个通道确实在重复表达同一件事，但<b>“总强度被过度叠加”并不成立</b>：<code>volChannel = max(brief, tool)</code> 已经消掉 brief/tool 的重复，<code>errChannel</code> 又受 <code>maxEscalations=2</code> 封顶，cap 实际只命中 13 行（0.5%）。真正削减总强度的是 frugal 与 ceiling，不是通道叠加。</p>
+<p>另有两处结构性事实：brief 与 tool 同时为正的行数是 <b>0</b>（tool 当前几乎不触发），因此“brief 与 tool 叠加”在本台账中无法被观测到——这本身是下一轮遥测需要覆盖的空白。</p>
+
+<h3>2.3 决策序列的抖动</h3>
+<p>按会话内“目标档位的相邻变化方向”统计：当前策略的 <b>抖动率 0.783</b>（相邻两次变化方向相反的比例）。相对当前策略，大多数候选的 <b>deltaReversal = 0</b>（所有非零变化都朝同一方向）；但 723 个候选中有 <b>112 个非零，最大 0.0071</b>——它们全都是“把 400–1600 这一档整体挪走”的配置（如单阈值 600、<code>[200,800]</code>），在同一会话里既上调又下调。</p>
+<p>解读要谨慎：抖动率高是<b>既有信号的形态</b>（错误窗口衰减、简报进出窗口都会让目标档位上下跳），不是候选引入的噪声。预选候选的抖动率在 0.771～0.802 之间，几乎没有差别；全部候选的区间是 0.710～0.952，极端值同样来自阈值整体前移的配置，而不是 K 本身。因此“增加 rung 只会增加阈值附近抖动”这个担心，在本数据上<b>找不到支持</b>——抖动本来就存在，且不随 K 单调上升（brief 的 S=2 系列从 K2 到 K6 分别为 0.799、0.771、0.799、0.801、0.799）。</p>
+
+<h2 id="s3">3. 阈值支持度与尾部</h2>
+<p>阈值只能放在有样本的地方。下表是“严格大于该阈值”的行数与占比（n = 2,641）：</p>
+<table>
+<thead><tr><th class="num">阈值</th><th class="num">brief 行数</th><th class="num">brief 占比</th><th class="num">tool 行数</th><th class="num">tool 占比</th></tr></thead>
+<tbody>
+<tr><td class="num">200 / 1,000</td><td class="num">2,161</td><td class="num">81.83%</td><td class="num">2,373</td><td class="num">89.85%</td></tr>
+<tr><td class="num">400 / 2,000</td><td class="num">1,839</td><td class="num">69.63%</td><td class="num">2,036</td><td class="num">77.09%</td></tr>
+<tr><td class="num">600 / 4,000</td><td class="num">646</td><td class="num">24.46%</td><td class="num">1,126</td><td class="num">42.64%</td></tr>
+<tr><td class="num">800 / 8,000</td><td class="num">382</td><td class="num">14.46%</td><td class="num">380</td><td class="num">14.39%</td></tr>
+<tr><td class="num">1,200 / 12,000</td><td class="num">38</td><td class="num">1.44%</td><td class="num">219</td><td class="num">8.29%</td></tr>
+<tr><td class="num">1,600 / 16,000</td><td class="num">36</td><td class="num">1.36%</td><td class="num">165</td><td class="num">6.25%</td></tr>
+<tr><td class="num">2,400 / 24,000</td><td class="num">34</td><td class="num">1.29%</td><td class="num">103</td><td class="num">3.90%</td></tr>
+<tr><td class="num">3,200 / 32,000</td><td class="num">26</td><td class="num">0.98%</td><td class="num">50</td><td class="num">1.89%</td></tr>
+<tr><td class="num">4,800 / 48,000</td><td class="num">9</td><td class="num">0.34%</td><td class="num">6</td><td class="num">0.23%</td></tr>
+<tr><td class="num">6,400 / 64,000</td><td class="num">0</td><td class="num">0%</td><td class="num">0</td><td class="num">0%</td></tr>
+</tbody>
+</table>
+<p><b>brief 在 800～1,200 之间有一道断崖</b>（14.46% → 1.44%），因为 <code>briefVolume</code> 集中在 455 与 910 两个簇（对应窗口内 1 条/2 条简报）。这意味着：</p>
+<ul>
+<li>阈值 400 的语义是“窗口里至少有一条简报”，不是“简报很长”；</li>
+<li>阈值 800 的语义是“窗口里有两条及以上简报”；</li>
+<li>阈值 1,600 的语义是“三条及以上”，只有 36 行（1.36%），且这 36 行在 +2 时已全部触顶（见 §5.3）。</li>
+</ul>
+<p>tool 的尾部：p90 = 10,501，p95 = 18,322，p99 = 37,694，p99.9 = 58,028，max = 61,119。<b>32,000 以上共 50 行，64,000 以上 0 行。</b>因此任何需要 64,000 才触发的档位在本数据上是“写着但永远不亮”的档。</p>
+
+<h2 id="s4">4. 候选设计（K/S/T 与 lift 公式）</h2>
+<p>对 brief 与 tool 各自构造：</p>
+<ul>
+<li><b>A 扩展跨度</b>：<code>lift(j) = j</code>，K = 1～6，最大名义升档 = K（S 即 K）。</li>
+<li><b>B 固定跨度</b>：<code>lift(j) = S·j/K</code>，S = 1～6、K = 1～6；其中 S=2、K=2 应复现当前 +1/+2；S=2、K=3 对应 +2/3、+4/3、+2。</li>
+<li><b>阈值 T 的两个来源</b>：（1）有业务解释力的固定网格（400/800/1600、1k/2k/4k/8k/16k/32k 等）；（2）训练集（discovery，108 会话/1,672 行）上非零证据的分位数，分位点取整后必须保留该区间的实际样本量（已逐档报告，见 §5.3）。</li>
+<li><b>两种取整</b>：<code>engine</code> = 保留现行末端 <code>Math.round</code>；<code>continuous</code> = 最近上取整（<code>ceil(x−1e−9)</code>），模拟“目标强度允许小数、按最近档映射”的语义。</li>
+</ul>
+<p>error / repeat 通道<b>保持现有机制不变</b>（<code>escalateOnErrors=1</code>、<code>escalateOnRepeats=3</code>、衰减 <code>[1,.8,.6,.5,.4,.3]</code>、<code>shortWindow=6</code>、cap=2），只分析它与 volume lift 的交互与钳制。共 723 个候选（含 3 条基线）。</p>
+
+<h3>4.1 完整配置示例</h3>
+<pre><span class="c">// 基线：当前默认（tool 尚未落地 [16000,64000]）</span>
+{ <span class="k">"briefRamp"</span>: [400, 1600], <span class="k">"toolRamp"</span>: [48000, 128000], <span class="k">"maxEscalations"</span>: 2 }
+
+<span class="c">// B 类：brief 固定跨度 S=2、K=3（+2/3、+4/3、+2），阈值取自固定网格</span>
+{ <span class="k">"briefRamp"</span>: [400, 800, 1600], <span class="k">"briefLift"</span>: { <span class="k">"S"</span>: 2, <span class="k">"K"</span>: 3 },
+  <span class="c">// lift(j) = 2*j/3，j = 满足 volume &gt; T[j-1] 的档数</span>
+  <span class="k">"mode"</span>: <span class="s">"continuous"</span> }
+
+<span class="c">// A 类：tool 扩展跨度 K=3（+1/+2/+3）</span>
+{ <span class="k">"toolRamp"</span>: [8000, 16000, 32000], <span class="k">"toolLift"</span>: { <span class="k">"S"</span>: 3, <span class="k">"K"</span>: 3 } }
+
+<span class="c">// 与 §10 推荐等价的等价最小写法（见 §8）</span>
+{ <span class="k">"briefRamp"</span>: [400, 800] }   <span class="c">// 仍为 +1/+2，只是把 +2 的阈值从 1600 前移到 800</span></pre>
+
+<h2 id="s5">5. 候选结果：分布、翻转、钳制</h2>
+<p>“翻转”= 该候选选出的档位与当前日志档位不同；“顶档”= 选到 6 档；“实现率”= (实际档位 − 起点) / 名义 lift，见 §6。所有数字为全样本 n = 2,641。</p>
+
+<h3>5.1 brief 通道</h3>
+<table>
+<thead><tr><th>候选</th><th class="num">T</th><th class="num">K</th><th class="num">S</th><th class="num">均值(连续)</th><th class="num">均值(档位)</th><th class="num">翻转</th><th class="num">顶档</th><th class="num">量化损失</th></tr></thead>
+<tbody>
+<tr><td>当前 <code>[400,1600]</code> engine</td><td class="num">400/1600</td><td class="num">2</td><td class="num">2</td><td class="num">2.709</td><td class="num">2.709</td><td class="num">0.11%</td><td class="num">3.82%</td><td class="num">0</td></tr>
+<tr><td>K3 S2 <code>[400,800,1600]</code> engine</td><td class="num">400/800/1600</td><td class="num">3</td><td class="num">2</td><td class="num">2.589</td><td class="num">2.709</td><td class="num">0.11%</td><td class="num">3.82%</td><td class="num">0.120</td></tr>
+<tr><td>K3 S2 <code>[400,800,1600]</code> continuous</td><td class="num">400/800/1600</td><td class="num">3</td><td class="num">2</td><td class="num">2.589</td><td class="num">2.834</td><td class="num">12.57%</td><td class="num">4.09%</td><td class="num">0.245</td></tr>
+<tr><td>K3 S3 <code>[400,800,1600]</code> continuous</td><td class="num">400/800/1600</td><td class="num">3</td><td class="num">3</td><td class="num">2.834</td><td class="num">2.834</td><td class="num">12.57%</td><td class="num">4.09%</td><td class="num">0</td></tr>
+<tr><td>K4 S2 <code>[200,400,800,1600]</code></td><td class="num">200/400/800/1600</td><td class="num">4</td><td class="num">2</td><td class="num">2.815</td><td class="num">2.919</td><td class="num">21.13%</td><td class="num">4.20%</td><td class="num">0.105</td></tr>
+<tr><td>K5 S2 <code>[200,400,600,800,1600]</code></td><td class="num">200/400/600/800/1600</td><td class="num">5</td><td class="num">2</td><td class="num">2.753</td><td class="num">2.997</td><td class="num">28.81%</td><td class="num">4.51%</td><td class="num">0.244</td></tr>
+<tr><td>K6 S2 <code>[200..1200,1600]</code></td><td class="num">200/400/600/800/1200/1600</td><td class="num">6</td><td class="num">2</td><td class="num">2.645</td><td class="num">2.919</td><td class="num">21.13%</td><td class="num">4.20%</td><td class="num">0.275</td></tr>
+<tr><td>K2 S2 <code>[200,800]</code></td><td class="num">200/800</td><td class="num">2</td><td class="num">2</td><td class="num">2.920</td><td class="num">2.919</td><td class="num">21.13%</td><td class="num">4.20%</td><td class="num">0</td></tr>
+</tbody>
+</table>
+<p><b>关键对照</b>：K3S2 与 K3S3 在 continuous 下的档位分布完全相同（2.834、12.57%、4.09%）——因为 &gt;1600 的 36 行在 +2 时已 100% 触顶，第三档不产生任何边际变化。而在 engine 下，K3S2 与当前策略几乎完全一致（0.11% 翻转），因为 <code>Math.round</code> 把 2/3、4/3 又压回了 1、2。</p>
+
+<h3>5.2 tool 通道</h3>
+<table>
+<thead><tr><th>候选</th><th class="num">T</th><th class="num">均值(档位)</th><th class="num">翻转</th><th class="num">顶档</th><th class="num">rung 命中</th></tr></thead>
+<tbody>
+<tr><td>当前 <code>[48000,128000]</code></td><td class="num">48k/128k</td><td class="num">2.709</td><td class="num">0.11%</td><td class="num">3.82%</td><td class="num">2,635 / 6 / 0</td></tr>
+<tr><td><code>[16000,64000]</code></td><td class="num">16k/64k</td><td class="num">2.736</td><td class="num">2.76%</td><td class="num">3.82%</td><td class="num">2,476 / 165 / 0</td></tr>
+<tr><td><code>[16000,32000,64000]</code></td><td class="num">16k/32k/64k</td><td class="num">2.740</td><td class="num">2.92%</td><td class="num">3.82%</td><td class="num">2,476 / 115 / 50 / 0</td></tr>
+<tr><td>K3 S2 <code>[8000,16000,32000]</code></td><td class="num">8k/16k/32k</td><td class="num">2.768</td><td class="num">4.70%</td><td class="num">3.94%</td><td class="num">2,261 / 215 / 115 / 50</td></tr>
+<tr><td>K4 S2 <code>[4000,8000,16000,32000]</code></td><td class="num">4k/8k/16k/32k</td><td class="num">2.831</td><td class="num">11.02%</td><td class="num">4.13%</td><td class="num">1,515 / 746 / 215 / 115 / 50</td></tr>
+<tr><td>K5 S2 <code>[4000..64000]</code></td><td class="num">5 档</td><td class="num">2.831</td><td class="num">11.02%</td><td class="num">4.13%</td><td class="num">1,515 / 746 / 215 / 115 / 50 / 0</td></tr>
+<tr><td>K6 S6 <code>[1000..32000]</code></td><td class="num">200/400/600/800/1200/1600</td><td class="num">3.792</td><td class="num">67.40%</td><td class="num">8.18%</td><td class="num">—</td></tr>
+</tbody>
+</table>
+<p><code>[16000,64000]</code> 与 <code>[16000]</code> 在行为上等价：第二档需要 &gt;64,000，命中 0 行。它在台账里实际只是一个“&gt;16,000 加 1 档”的规则，影响 165 行（6.25%），其中 100% 是子代理。</p>
+
+<h3>5.3 每档的钳制构成（回答“高名义升档有多少被钳制”）</h3>
+<table>
+<thead><tr><th>通道 / 档</th><th class="num">名义 lift</th><th class="num">n</th><th class="num">ceiling 命中</th><th class="num">frugal 命中</th><th class="num">触顶</th><th class="num">平均实现</th></tr></thead>
+<tbody>
+<tr><td colspan="7" class="small"><b>brief K3 S3</b>（T = 400/800/1600）</td></tr>
+<tr><td>&gt;400</td><td class="num">+1</td><td class="num">1,457</td><td class="num">11.1%</td><td class="num">97.1%</td><td class="num">2.1%</td><td class="num">+0.124</td></tr>
+<tr><td>&gt;800</td><td class="num">+2</td><td class="num">346</td><td class="num">4.6%</td><td class="num">90.8%</td><td class="num">6.4%</td><td class="num">+1.214</td></tr>
+<tr><td>&gt;1600</td><td class="num">+3</td><td class="num">36</td><td class="num"><b>100%</b></td><td class="num">0%</td><td class="num"><b>100%</b></td><td class="num">+0.833</td></tr>
+<tr><td colspan="7" class="small"><b>tool K4 S2</b>（T = 4k/8k/16k/32k）</td></tr>
+<tr><td>&gt;4,000</td><td class="num">+0.5</td><td class="num">746</td><td class="num">9.1%</td><td class="num">78.6%</td><td class="num">6.6%</td><td class="num">+0.292</td></tr>
+<tr><td>&gt;8,000</td><td class="num">+1</td><td class="num">215</td><td class="num">45.1%</td><td class="num">74.0%</td><td class="num">13.5%</td><td class="num">−0.033</td></tr>
+<tr><td>&gt;16,000</td><td class="num">+1.5</td><td class="num">115</td><td class="num">67.8%</td><td class="num">88.7%</td><td class="num">13.0%</td><td class="num">+0.739</td></tr>
+<tr><td>&gt;32,000</td><td class="num">+2</td><td class="num">50</td><td class="num">76.0%</td><td class="num"><b>100%</b></td><td class="num">0%</td><td class="num">+1.000</td></tr>
+</tbody>
+</table>
+<p>三个可直接引用的结论：</p>
+<ul>
+<li><b>brief 的第三档是纯浪费</b>：36 行 100% 在触顶状态，加 +3 与加 +2 得到的档位完全相同。</li>
+<li><b>tool 的 8k–16k 档是“负实现”</b>：+1 的名义升档经过 frugal 与 ceiling 后平均变成 −0.033，即这一档平均而言让档位<b>更低</b>（因为子代理被降 1 档而 lift 不够抵消）。</li>
+<li><b>tool &gt;32k 的 50 行 100% 被降档</b>：它们全是子代理，+2 只够抵消 frugal −1，实现 +1，且没有一行触顶。</li>
+</ul>
+
+<h3>5.4 相对当前的变化形态（交付口径对照）</h3>
+<p>“平均绝对变化”是每行 |新档位 − 当前档位| 的均值（强度单位）；“变化会话占比”是至少有一行翻转的会话比例；“抖动”是候选自身档位序列的相邻反向变化率；“反向切换”是相对当前的变化序列中正负交替的比例。</p>
+<table>
+<thead><tr><th>候选</th><th class="num">翻转率</th><th class="num">平均绝对变化</th><th class="num">变化会话占比</th><th class="num">抖动</th><th class="num">反向切换</th><th class="num">顶档饱和</th></tr></thead>
+<tbody>
+<tr><td>当前</td><td class="num">0.11%</td><td class="num">0.001</td><td class="num">1.7%</td><td class="num">0.783</td><td class="num">0</td><td class="num">3.82%</td></tr>
+<tr><td><code>[16000,64000]</code></td><td class="num">2.76%</td><td class="num">0.028</td><td class="num">5.7%</td><td class="num">0.791</td><td class="num">0</td><td class="num">3.82%</td></tr>
+<tr><td><code>[16000,32000,64000]</code></td><td class="num">2.92%</td><td class="num">0.032</td><td class="num">6.2%</td><td class="num">0.792</td><td class="num">0</td><td class="num">3.82%</td></tr>
+<tr><td>tool K3 S2 <code>[8k,16k,32k]</code></td><td class="num">4.70%</td><td class="num">0.060</td><td class="num">11.9%</td><td class="num">0.788</td><td class="num">0</td><td class="num">3.94%</td></tr>
+<tr><td>tool K4 S2 <code>[4k..32k]</code></td><td class="num">11.02%</td><td class="num">0.123</td><td class="num">20.9%</td><td class="num">0.784</td><td class="num">0</td><td class="num">4.13%</td></tr>
+<tr><td>brief K3 S3</td><td class="num">12.57%</td><td class="num">0.126</td><td class="num">14.7%</td><td class="num">0.771</td><td class="num">0</td><td class="num">4.09%</td></tr>
+<tr><td>brief K4 S2</td><td class="num">21.13%</td><td class="num">0.212</td><td class="num">33.3%</td><td class="num">0.799</td><td class="num">0</td><td class="num">4.20%</td></tr>
+<tr><td>brief K5 S2</td><td class="num">28.81%</td><td class="num">0.289</td><td class="num">42.4%</td><td class="num">0.801</td><td class="num">0</td><td class="num">4.51%</td></tr>
+<tr><td>brief K2 S2 <code>[200,800]</code></td><td class="num">21.13%</td><td class="num">0.212</td><td class="num">33.3%</td><td class="num">0.799</td><td class="num">0</td><td class="num">4.20%</td></tr>
+</tbody>
+</table>
+<p>这张表回答“rung 增加是否只带来抖动”：<b>不是</b>。翻转率与平均绝对变化随 S/K 上升而单调上升，抖动却几乎不变（0.771～0.801），说明新增 rung 改变的是“选中的档位”，不是“档位来回跳”。反过来，唯一让抖动明显变化的是把阈值整体前移后移（0.710～0.952，见 §2.3）。</p>
+
+<h2 id="s6">6. 名义 lift 与实际 realized lift</h2>
+<p>名义 lift = 通道声称要加的量（cap 之前）；实现 lift = 最终档位 − 起点；实现率 = 实现 / 名义。分解为 ceiling 损失、frugal 损失、cap 损失。</p>
+<table>
+<thead><tr><th>策略 / 分层</th><th class="num">n</th><th class="num">名义</th><th class="num">实现</th><th class="num">实现率</th><th class="num">ceiling 损失</th><th class="num">frugal 损失</th></tr></thead>
+<tbody>
+<tr><td>当前 · 全部</td><td class="num">2,641</td><td class="num">0.975</td><td class="num">0.048</td><td class="num">4.9%</td><td class="num">0.117</td><td class="num">0.836</td></tr>
+<tr><td>当前 · 根代理</td><td class="num">432</td><td class="num">0.604</td><td class="num">0.350</td><td class="num">57.9%</td><td class="num">0.241</td><td class="num">0</td></tr>
+<tr><td>当前 · 子代理</td><td class="num">2,209</td><td class="num">1.048</td><td class="num">−0.011</td><td class="num">−1.0%</td><td class="num">0.093</td><td class="num">1.000</td></tr>
+<tr><td>当前 · standard</td><td class="num">1,987</td><td class="num">0.947</td><td class="num">0.090</td><td class="num">9.5%</td><td class="num">0</td><td class="num">0.887</td></tr>
+<tr><td>当前 · engineering</td><td class="num">435</td><td class="num">0.926</td><td class="num">0.239</td><td class="num">25.8%</td><td class="num">0.053</td><td class="num">0.648</td></tr>
+<tr><td>当前 · hard</td><td class="num">219</td><td class="num">1.329</td><td class="num">−0.712</td><td class="num">−53.6%</td><td class="num">1.306</td><td class="num">0.749</td></tr>
+<tr><td><code>[16000,64000]</code> · 全部</td><td class="num">2,641</td><td class="num">1.014</td><td class="num">0.075</td><td class="num">7.4%</td><td class="num">0.128</td><td class="num">0.836</td></tr>
+<tr><td><code>[16000,64000]</code> · 根代理</td><td class="num">432</td><td class="num">0.604</td><td class="num">0.350</td><td class="num">57.9%</td><td class="num">0.241</td><td class="num">0</td></tr>
+<tr><td><code>[16000,64000]</code> · 子代理</td><td class="num">2,209</td><td class="num">1.095</td><td class="num">0.021</td><td class="num">1.9%</td><td class="num">0.106</td><td class="num">1.000</td></tr>
+<tr><td>brief K3 S3 · 全部</td><td class="num">2,641</td><td class="num">1.120</td><td class="num">0.173</td><td class="num">15.5%</td><td class="num">0.137</td><td class="num">0.836</td></tr>
+<tr><td>brief K4 S2 · 全部</td><td class="num">2,641</td><td class="num">1.101</td><td class="num">0.259</td><td class="num">23.5%</td><td class="num">0.125</td><td class="num">0.836</td></tr>
+<tr><td>brief K5 S2 · 全部</td><td class="num">2,641</td><td class="num">1.032</td><td class="num">0.336</td><td class="num">32.5%</td><td class="num">0.121</td><td class="num">0.836</td></tr>
+</tbody>
+</table>
+<p class="note">实现率<b>不是</b>质量指标，它只是“请求的升档有多少活到宿主侧”。同一策略在不同名义量下不可直接比较实现率（brief K3S2 的实现率 20.7% 高于 K3S3 的 15.5%，但两者档位分布完全相同——前者只是名义分母更小）。跨策略比较应看档位分布、翻转与钳制构成。</p>
+
+<p>这张表直接回答 Q5：<b>名义升档的 95% 没有变成档位</b>，而其中最大的一项是 frugal −1（0.836/0.975 = 86% 的名义量），ceiling 占 12%，cap 占 0.5%。换句话说，当前系统的主要问题不是“证据升得太猛”，而是“升了之后又被系统性抹平”。</p>
+
+<h2 id="s7">7. 稳定性：划分、任务族、时间、聚类 bootstrap</h2>
+
+<h3>7.1 会话级嵌套划分</h3>
+<p>按“根/子 × 是否 11-13 fan-out”分层后，以 <code>sha1(session)</code> 排序做 60/20/20 会话级划分：discovery 108 会话/1,672 行，validation 36/487，holdout 33/482。最终留出集只用于下表的少量预选候选，未参与任何阈值搜索。</p>
+<table>
+<thead><tr><th>候选</th><th class="num">discovery 翻转</th><th class="num">validation</th><th class="num">holdout</th><th class="num">holdout 均值</th></tr></thead>
+<tbody>
+<tr><td><code>[16000,64000]</code></td><td class="num">2.45%</td><td class="num">4.52%</td><td class="num">2.07%</td><td class="num">2.635</td></tr>
+<tr><td>tool K4 S2 <code>[4k..32k]</code></td><td class="num">13.94%</td><td class="num">8.21%</td><td class="num">3.73%</td><td class="num">2.651</td></tr>
+<tr><td>brief K3 S3</td><td class="num">12.20%</td><td class="num">16.02%</td><td class="num">10.37%</td><td class="num">2.718</td></tr>
+<tr><td>brief K4 S2</td><td class="num">21.05%</td><td class="num">26.69%</td><td class="num">15.77%</td><td class="num">2.693</td></tr>
+<tr><td>brief K5 S2</td><td class="num">29.25%</td><td class="num">33.47%</td><td class="num">22.61%</td><td class="num">2.617</td></tr>
+</tbody>
+</table>
+<p>排序在所有三份数据上保持，量级在 holdout 上下降 15%～45%。<b>方向可复现，幅度不可复现</b>——这足以排除“纯过拟合”，但不足以把某一份的翻转率当作部署后的预期值。</p>
+
+<h3>7.2 任务族留一验证</h3>
+<p>下表每格为“该族内部的翻转率”（n / 均值 / 翻转）。最后一列是“剔除该族后”的翻转率，用来判断结论是否被单一族绑架。</p>
+<table>
+<thead><tr><th>候选</th><th class="num">F4be5eb (1,774)</th><th class="num">F3de3b5 (446)</th><th class="num">F4d8021 (351)</th><th class="num">剔除 F4be5eb (867)</th></tr></thead>
+<tbody>
+<tr><td>当前</td><td class="num">2.141 / 0.11%</td><td class="num">3.713 / 0.22%</td><td class="num">4.148 / 0%</td><td class="num">3.872 / 0.12%</td></tr>
+<tr><td><code>[16000,64000]</code></td><td class="num">2.141 / <b>0.11%</b></td><td class="num">3.744 / 3.36%</td><td class="num">4.308 / <b>15.95%</b></td><td class="num">3.953 / 8.19%</td></tr>
+<tr><td>tool K4 S2</td><td class="num">2.170 / 2.99%</td><td class="num">3.987 / 25.56%</td><td class="num">4.558 / 33.62%</td><td class="num">4.186 / 27.45%</td></tr>
+<tr><td>brief K3 S3</td><td class="num">2.317 / <b>17.64%</b></td><td class="num">3.715 / <b>0.45%</b></td><td class="num">4.197 / 4.84%</td><td class="num">3.893 / 2.19%</td></tr>
+<tr><td>brief K4 S2</td><td class="num">2.348 / 20.80%</td><td class="num">3.924 / 21.30%</td><td class="num">4.405 / 25.64%</td><td class="num">4.089 / 21.80%</td></tr>
+</tbody>
+</table>
+<p><b>这是整份调查里最重要的稳定性结论</b>：</p>
+<ul>
+<li>tool 阈值的效果<b>完全由两个小族贡献</b>。主导族 F4be5eb 上 0.11%（就是重放误差那 3 行），而 F4d8021 上是 15.95%。同一个绝对阈值在不同项目的工具量分布上，一个是“从不触发”，一个是“六分之一的决策被改动”。</li>
+<li>brief 中档的效果<b>正好相反</b>：F4be5eb 上 17.64%，F3de3b5 上 0.45%。剔除主导族后从 12.57% 掉到 2.19%。</li>
+<li>只有 brief K4 在三个族上表现接近（20.8% / 21.3% / 25.6%），因为它在 200/400/800/1600 四个点上都会动作，不依赖单一断崖。</li>
+</ul>
+
+<h3>7.3 时间外推</h3>
+<table>
+<thead><tr><th>分层</th><th class="num">n</th><th class="num">当前均值</th><th class="num">顶档</th><th class="num">frugal</th><th class="num"><code>[16000,64000]</code> 翻转</th><th class="num">brief K3S3 翻转</th></tr></thead>
+<tbody>
+<tr><td>早期（&lt; 11-16）</td><td class="num">2,021</td><td class="num">2.285</td><td class="num">1.34%</td><td class="num">93.1%</td><td class="num">1.93%</td><td class="num">16.38%</td></tr>
+<tr><td>晚期（≥ 11-16）</td><td class="num">620</td><td class="num">4.092</td><td class="num">11.94%</td><td class="num">52.7%</td><td class="num">5.48%</td><td class="num">0.16%</td></tr>
+<tr><td>11-13 fan-out</td><td class="num">90</td><td class="num">2.167</td><td class="num">—</td><td class="num">77.8%</td><td class="num">0%</td><td class="num">0%</td></tr>
+</tbody>
+</table>
+<p>晚期的起点更高（engineering/hard 更多）、frugal 更少，因此 ceiling 更紧、tool 通道更容易触发；brief 的效应则集中在早期。把任一时段的翻转率外推到“下一个周期”都会高估或低估，下一轮必须按时间段重新估计。</p>
+
+<h3>7.4 宿主分层</h3>
+<table>
+<thead><tr><th>宿主</th><th class="num">决策数</th><th class="num">均值（当前）</th><th class="num">翻转率（当前）</th><th class="num">顶档（当前）</th><th class="num">翻转率 <code>[16000,64000]</code></th><th class="num">翻转率 tool K4 S2</th><th class="num">翻转率 brief K3 S3</th></tr></thead>
+<tbody>
+<tr><td>desktop</td><td class="num">2,579</td><td class="num">2.717</td><td class="num">0.12%</td><td class="num">3.92%</td><td class="num">2.83%</td><td class="num">11.28%</td><td class="num">12.87%</td></tr>
+<tr><td>coreprobe</td><td class="num">37</td><td class="num">2.027</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td></tr>
+<tr><td>web</td><td class="num">25</td><td class="num">2.960</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td><td class="num">0.00%</td></tr>
+</tbody>
+</table>
+<p>三个宿主的 profile 是同一个 DSH 二进制，但 coreprobe/web 的 62 行全部来自 2026-10 的旧记录（无 targetRank 之外的新字段、toolVolume 低、frugal 从未触发），实际上只有 desktop 一个宿主有统计量。因此<b>本台账不能宣称跨宿主一致</b>：所有候选的全部效应都只落在 desktop 上；coreprobe 唯一的非零变化是 brief K4 把 4/37 行（10.81%）抬起，属于小样本噪声区。</p>
+
+<h3>7.5 父会话聚类 bootstrap（400 次，50 个簇）</h3>
+<table>
+<thead><tr><th>候选（相对当前）</th><th class="num">Δ均值 [95% CI]</th><th class="num">Δ翻转 [95% CI]</th></tr></thead>
+<tbody>
+<tr><td><code>[16000,64000]</code></td><td class="num">+0.027 [0.003, 0.158]</td><td class="num">+0.027 [0.003, 0.158]</td></tr>
+<tr><td><code>[16000,32000,64000]</code></td><td class="num">+0.033 [0.004, 0.153]</td><td class="num">+0.029 [0.002, 0.145]</td></tr>
+<tr><td>tool K4 S2</td><td class="num">+0.082 [0.030, 0.298]</td><td class="num">+0.107 [0.041, 0.355]</td></tr>
+<tr><td>brief K3 S2</td><td class="num">−0.119 [−0.153, −0.016]</td><td class="num">+0.122 [0.002, 0.162]</td></tr>
+<tr><td>brief K3 S3</td><td class="num">+0.122 [0.003, 0.161]</td><td class="num">+0.122 [0.003, 0.161]</td></tr>
+<tr><td>brief K4 S2</td><td class="num">+0.104 [0.067, 0.144]</td><td class="num">+0.209 [0.134, 0.288]</td></tr>
+<tr><td>brief K5 S2</td><td class="num">+0.046 [0.028, 0.108]</td><td class="num">+0.284 [0.142, 0.327]</td></tr>
+<tr><td>brief K2 S2 <code>[200,800]</code></td><td class="num">+0.208 [0.120, 0.274]</td><td class="num">+0.208 [0.120, 0.274]</td></tr>
+</tbody>
+</table>
+<p>所有候选项的均值差都在 +0.03～+0.21 之间，即 <b>0.5%～3.5% 的坐标跨度</b>；即使区间不含 0，效应量也小。brief K3S2 的均值差为负（它把中档的连续值从 1 降到 0.667），而翻转为正——这正说明“均值”和“翻转”在本问题上是两个方向，不能合成一个分数。</p>
+
+<h3>7.6 外部队列：WorkBuddy（只做信号对照，不合并）</h3>
+<p>WorkBuddy 没有 effort-router 决策台账，因此它不能验证任何 K/S/T；本节只回答“同一套信号在另一个宿主上是否还落在同一尺度”。用当前 <code>lib/policy.js</code> 的 <code>tokenEstimate</code> 与失败识别重跑 <code>.tmp-effort/e-raw-wb.mjs</code>（cut 2026-11-08，14 天，68 个会话）：166 个 turn、3,509 个模型步、166 条简报、4,123 次工具调用、135 次工具失败（31 个会话出现过失败）。</p>
+<table>
+<thead><tr><th>信号</th><th class="num">DSH 本台账</th><th class="num">WorkBuddy</th><th>含义</th></tr></thead>
+<tbody>
+<tr><td>简报原始 token 中位</td><td class="num">401（n=2,641）</td><td class="num">710（n=166）</td><td>WB 简报更长，但量级同一档</td></tr>
+<tr><td>单步工具信息量</td><td class="num">32 步累计中位 3,533</td><td class="num">单步中位 46 / p90 708 / 均值 282</td><td>统计口径不同；WB 单位置长尾更重，绝对阈值不可直接搬运</td></tr>
+<tr><td>加权错误 ≥1 / ≥1.8 / ≥2.4</td><td class="num">11.8% / 2.9% / 0.8%（旧口径）</td><td class="num">5.0% / 0.7% / 0.1%</td><td>WB 错误更少：错误通道不会更频繁触发</td></tr>
+<tr><td>加权重复 ≥1 / ≥2.4</td><td class="num">5.9% / 0.4%（旧口径）</td><td class="num">11.7% / 0.7%</td><td>WB 重复更多：<code>escalateOnRepeats=3</code> 在 WB 上更常越过门槛</td></tr>
+</tbody>
+</table>
+<p>结论只有一条可站住：<b>“把 DSH 上拟合出来的绝对 token 阈值原样搬到 WorkBuddy”不成立</b>；错误与重复两个离散通道的方向也不一致（一个更松、一个更紧）。因此本报告不把 WB 的数字与 DSH 合并，也不据此调整任何默认值。至于旧提取脚本的 <code>briefWindows</code> 聚合，它把每条简报按桶铺开再求和，与当前 <code>briefVolume</code> 语义不同，本轮明确弃用。</p>
+
+<h2 id="s8">8. 可识别性与行为等价类</h2>
+<p>723 个候选配置在本台账上只产生 <b>454 种不同的结果签名</b>（翻转率、连续均值、顶档率、各 rung 命中完全相同）。合并发生在两类地方：</p>
+<ul>
+<li><b>尾部档位从不触发</b>：<code>tool-K2-S*</code> 系列在 T=[48000,128000] 上 S=2..6 全部同签名，因为第二档 0 行；<code>tool K=1, T=48000</code> 的 S=1..6 也同签名——那 6 行已经是 engineering + brief 升档，tool 再给 +1～+6 都被 ceiling 截到 6、再被 frugal −1 压回 5。</li>
+<li><b>新增跨度被 ceiling 吸收</b>：<code>brief K=1, T=400</code> 的 S=4/5/6 同签名，因为“+4 以上”在这 1,839 行里全部被 ceiling 或 frugal 抹平。</li>
+</ul>
+<p>由此得到三条<b>可识别性判据</b>，可直接用于下一轮设计：</p>
+<ol>
+<li>一个档位要可识别，至少需要 ~20～30 行样本；本台账中 brief &gt;1600 只有 36 行、tool &gt;32k 只有 50 行，都处在“勉强可识别、不足以定 S”的边界。</li>
+<li>S 只有在<b>最高档真的会触发且不被 ceiling 吃掉</b>时才可识别。当前 hard 起点 219 行、&gt;1600 的 36 行、&gt;32k 的 50 行都不满足，因此 S 在本数据上最大只到 +2，且 +2 的那一档在 tool 上无样本。</li>
+<li>K 只有在<b>坐标保留小数</b>时才可识别。保留 <code>Math.round</code> 时，K≥3 与 K=2 在 0.11% 以内等价，无法比较。</li>
+</ol>
+
+<h2 id="s9">9. Pareto 前沿</h2>
+<p>按题面要求，不用单一加权分数。下图/表给出两个通道在“翻转率（越小越好）× 顶档率（越小越好）× 尾部支持（越大越好）× 留出稳定性”上的前沿点。由于很多候选在翻转率上并列（0.11%），前沿被“等价类”压平，这本身就是结论的一部分。</p>
+
+<h3>9.1 brief 前沿（continuous；前四列为 discovery，最后一列为 holdout）</h3>
+<table>
+<thead><tr><th>候选</th><th class="num">翻转(discovery)</th><th class="num">顶档(discovery)</th><th class="num">最高档命中(discovery)</th><th class="num">holdout 翻转</th><th class="num">稳定性（holdout − discovery）</th></tr></thead>
+<tbody>
+<tr><td>K2 S2 <code>[400,1600]</code>（≈当前）</td><td class="num">0.12%</td><td class="num">4.61%</td><td class="num">2.15%</td><td class="num">0%</td><td class="num">−0.12pp</td></tr>
+<tr><td>K1 S1 <code>[400]</code></td><td class="num">0.66%</td><td class="num">4.07%</td><td class="num">68.0%</td><td class="num">0%</td><td class="num">−0.66pp</td></tr>
+<tr><td>K3 S1 <code>[450,542,710]</code>（分位数）</td><td class="num">1.50%</td><td class="num">4.01%</td><td class="num">20.2%</td><td class="num">0.21%</td><td class="num">−1.29pp</td></tr>
+<tr><td>K2 S1 <code>[498,596]</code></td><td class="num">13.94%</td><td class="num">3.95%</td><td class="num">26.4%</td><td class="num">12.66%</td><td class="num">−1.28pp</td></tr>
+<tr><td>K1 S1 <code>[800]</code></td><td class="num">46.71%</td><td class="num">3.41%</td><td class="num">15.1%</td><td class="num">55.19%</td><td class="num">+8.48pp</td></tr>
+</tbody>
+</table>
+<p>brief 前沿的形状说明一件反直觉的事：<b>把阈值放在 800 能最大幅度降低顶档率</b>（3.41%）——因为它让大量 400～800 的行不再升档，顶档自然减少——但代价是 46.7% 的翻转和 +8.5pp 的时间不稳定（holdout 反而升到 55.19%）。顶档率单独下降不是好事，必须和翻转一起看。</p>
+
+<h3>9.2 tool 前沿（全样本；最后一列为 holdout）</h3>
+<table>
+<thead><tr><th>候选</th><th class="num">翻转(全样本)</th><th class="num">顶档(全样本)</th><th class="num">最高命中档</th><th class="num">holdout 翻转</th><th>备注</th></tr></thead>
+<tbody>
+<tr><td><code>[48000,128000]</code></td><td class="num">0.11%</td><td class="num">3.82%</td><td class="num">1（6 行）</td><td class="num">0%</td><td>第二档永不触发</td></tr>
+<tr><td><code>[16000]</code> ≡ <code>[16000,64000]</code></td><td class="num">2.76%</td><td class="num">3.82%</td><td class="num">1（165 行）</td><td class="num">2.07%</td><td>第二档 0 行，等价类</td></tr>
+<tr><td><code>[16000,32000,64000]</code></td><td class="num">2.92%</td><td class="num">3.82%</td><td class="num">2（50 行）</td><td class="num">2.07%</td><td>第三档 0 行</td></tr>
+<tr><td>K3 S2 <code>[8k,16k,32k]</code></td><td class="num">4.70%</td><td class="num">3.94%</td><td class="num">3（50 行）</td><td class="num">2.70%</td><td>—</td></tr>
+<tr><td>K4 S2 <code>[4k,8k,16k,32k]</code></td><td class="num">11.02%</td><td class="num">4.13%</td><td class="num">4（50 行）</td><td class="num">3.73%</td><td>家族依赖最强</td></tr>
+</tbody>
+</table>
+<p>tool 的前沿没有“甜点”：任何让 tool 通道真正工作的阈值都至少改动 2.8% 的决策，且改动集中在子代理；继续加密档位只会把翻转推高到 11%，顶档率却从 3.82% 只挪到 4.13%——多出来的分辨率主要落在中间档，而不是解决顶档结构问题。</p>
+
+<h2 id="s10">10. 三类结论与精确配置</h2>
+
+<div class="card verdict ok">
+<h3 style="margin-top:0"><span class="tag ok">推荐默认</span> 保持默认不动；如采纳 16,000，只写一档</h3>
+<p><b>配置</b>：<code>briefRamp: [400, 1600]</code>、<code>toolRamp: [48000, 128000]</code>（即当前 <code>POLICY_DEFAULTS</code>），<code>maxEscalations: 2</code>、<code>frugal 降 1</code>、hard 起点 6 全部不变。其中 <code>128000</code> 档在 2,641 行中命中 0 行（max toolVolume = 61,119），保留它没有任何行为影响；若只想保留活档，可写成 <code>toolRamp: [48000]</code>（行为等价）。</p>
+<p><b>统计证据</b>：</p>
+<ul>
+<li>计划中的 <code>[16000,64000]</code> 第二档在 2,641 行中命中 <b>0</b> 行（max toolVolume = 61,119），它在本数据上等价于 <code>[16000]</code>；把它写成两档会让配置表达一个从未发生的语义。</li>
+<li>即便接受 <code>[16000]</code>，效应也只在子代理上（根代理 13 行越过 16,000，但全部已在 6 档，实际翻转 0），子代理实现率 1.9%，Δ均值 +0.027 [0.003, 0.158]，且方向在每个任务族上不同（0.11% vs 15.95%）。<b>没有证据表明它优于现状，只有证据表明它会改动 2.8% 的决策。</b></li>
+<li>现状的 tool 通道确实几乎不触发（0.23%），但“提高触发率”本身不是目标；在无法证明更高强度更好的前提下，把 6.25% 的子代理从“被降 1 档”改成“回到起点”是一个产品语义选择，不是统计结论。</li>
+</ul>
+<p class="small"><b>精确写法</b>：保持默认；若产品决定采纳 16000，写成 <code>toolRamp: [16000]</code>（K=1、S=1），不要写 <code>[16000, 64000]</code> 伪装成两档。</p>
+</div>
+
+<div class="card verdict warn">
+<h3 style="margin-top:0"><span class="tag warn">仅建议 opt-in</span> 把 brief 的 +2 阈值从 1600 前移到 800（等价于“K=3、S=3”，但最小写法是 K=2、S=2）</h3>
+<p><b>配置</b>：<code>briefRamp: [400, 800]</code>，其余不变。它在语义上等价于 <code>[400, 800, 1600] + lift(j)=j</code>：因为 &gt;1600 的 36 行在 +2 时已 100% 触顶，第三档不产生任何档位变化。</p>
+<p><b>统计证据</b>：</p>
+<ul>
+<li>改动 346 行（13.1%）的决策，翻转 12.57%、Δ均值 +0.122 [0.003, 0.161]、顶档 +0.27pp；</li>
+<li>holdout 10.37%、validation 16.02%，方向稳定；</li>
+<li><b>但家族依赖极强</b>：F4be5eb 17.64%、F3de3b5 0.45%；剔除主导族后 2.19%；</li>
+<li>这些行的 briefVolume 是“窗口内第二条简报”，不是“更长的简报”，所以它测的是<b>简报次数</b>而不是信息量。</li>
+</ul>
+<p class="small">建议以 opt-in 形式提供，并同时在遥测里记录“本次升档由第几个 rung 触发”，否则上线后无法归因。</p>
+</div>
+
+<div class="card verdict bad">
+<h3 style="margin-top:0"><span class="tag bad">证据不足</span> 以下问题历史数据无法裁决</h3>
+<ul>
+<li><b>S ≥ 3（tool 与 brief 均然）</b>：尾部样本 36 / 50 行，且 100% 被 ceiling 或 frugal 吸收。+4/+5/+6 没有任何支持。</li>
+<li><b>K ≥ 4 的“分辨率收益”</b>：在保留 <code>Math.round</code> 的坐标上不可识别；去掉 round 后，K 的收益只体现在被映射丢弃的小数上，没有宿主侧证据。</li>
+<li><b>跨宿主一致性</b>：desktop 2,579 行、coreprobe 37 行、web 25 行；后两者的事件通道几乎不触发（名义 0.027 / 0）。不能宣称“在 DSH 各宿主上一致”。</li>
+<li><b>WorkBuddy 外部队列</b>：已按当前代码重跑信号提取（68 会话 / 3,509 步，见 §7.6），但它没有 <code>.effort-router</code> 决策台账，只能对照信号尺度、无法验证决策；且其错误/重复方向与 DSH 相反，绝对阈值不可迁移。不能合并，也不能作为 T 的外部验证集。</li>
+<li><b>任何质量/成本因果结论</b>：见 §12。</li>
+</ul>
+</div>
+
+<h3>10.1 如果一定要给“最小改动”的三个选项</h3>
+<table>
+<thead><tr><th>选项</th><th>配置</th><th class="num">翻转</th><th class="num">Δ均值</th><th>适用前提</th></tr></thead>
+<tbody>
+<tr><td>O0（推荐）</td><td>保持 <code>[400,1600]</code> / <code>[48000,128000]</code></td><td class="num">0%</td><td class="num">0</td><td>没有证据支持改动</td></tr>
+<tr><td>O1（opt-in）</td><td><code>briefRamp: [400,800]</code></td><td class="num">12.6%</td><td class="num">+0.122</td><td>产品接受“第二条简报就 +2”</td></tr>
+<tr><td>O2（opt-in）</td><td><code>toolRamp: [16000]</code></td><td class="num">2.8%</td><td class="num">+0.027</td><td>产品希望子代理大工具量不再被降档</td></tr>
+</tbody>
+</table>
+
+<h2 id="s11">11. 下一轮遥测需求</h2>
+<p>本轮所有“证据不足”都指向同一件事：<b>现在的台账记录的是“日志值”，不是“决策输入”</b>。要让 K/S/T 可识别，至少需要补以下字段（不改变决策语义，只增加可观测性）：</p>
+<table>
+<thead><tr><th>字段</th><th>类型 / 取值</th><th>为什么必须</th></tr></thead>
+<tbody>
+<tr><td><code>weightedErrorsRaw</code> / <code>weightedRepeatsRaw</code></td><td>number，不四舍五入</td><td>消除 D2 的 0.11% 重放分叉；让边界样本可精确判定</td></tr>
+<tr><td><code>originRank</code> / <code>ceilingRank</code></td><td>1..6</td><td>现在只能从 <code>originClass</code> 反推起点，ceiling 变化后不可比</td></tr>
+<tr><td><code>nominalLift</code> / <code>realizedLift</code> / <code>clampReason</code></td><td>number + enum（ceiling / frugal / cap / warmup）</td><td>把“名义 vs 实现”变成一等观测，而不是事后重放推断</td></tr>
+<tr><td><code>rampRungHits</code></td><td>{brief: j, tool: j}</td><td>区分“第几档触发”与“命中总量”，否则无法归因到具体 rung</td></tr>
+<tr><td><code>briefOccurrenceReason</code></td><td>enum（new-task / echo / repeat / window）</td><td>解释 briefVolume 的 2× 现象；让“次数”与“体积”可分离</td></tr>
+<tr><td><code>taskFamilyKey</code></td><td>哈希或枚举（不含路径）</td><td>现在只能事后从 cwd 哈希拼；跨周期无法对齐</td></tr>
+<tr><td><code>decisionId</code> + <code>parentDecisionId</code></td><td>string</td><td>把 20 条截断与会话内序列分析解耦</td></tr>
+<tr><td><code>clusterId</code>（父会话）</td><td>string（哈希）</td><td>103 个并行子代理的独立性必须显式记录，否则置信区间会窄得离谱</td></tr>
+<tr><td><code>hostId</code> / <code>agentPreset</code></td><td>enum</td><td>现在 agentPreset 几乎恒为 <code>cordis</code>，宿主只能靠 profile 名猜</td></tr>
+</tbody>
+</table>
+
+<h3>11.1 最小样本量与分层要求</h3>
+<ul>
+<li><b>每 rung ≥ 300 条决策</b>：按当前触发率，brief 要支持第 3 档需约 2.2 万个决策（1.36% 触发率），tool 要支持 &gt;32k 档需约 1.6 万个决策（1.89%；当前只有 50 条）。</li>
+<li><b>≥ 40 个父会话簇，且单簇 ≤ 10% 决策</b>：现在 103 个兄弟会话同属一簇，任何“会话级”置信区间都会低估不确定性约 2～3 倍。</li>
+<li><b>≥ 5 个任务族，每族 ≥ 200 条决策</b>：现在 3/5 的族不足 60 条，无法族内检验。</li>
+<li><b>≥ 2 个完整周期（≥ 14 天）且每周期 ≥ 500 条</b>：用于时间外推，当前晚期只有 620 条、且集中在 3 天。</li>
+<li><b>根/子分层各 ≥ 150 条</b>：根代理只有 432 条、顶档 21.5%，已经接近“顶档饱和”区，需要更多根样本才能判断是否过冲。</li>
+</ul>
+
+<h3>11.2 采集建议</h3>
+<p>下一轮应做<b>决策时不干预、只记录</b>的 A/B 前置观测：同一批会话里随机分配两种 ramp 配置（例如 O0 与 O1），记录 <code>decisionId</code>、<code>rampRungHits</code>、<code>nominalLift</code>、<code>realizedLift</code>，并保留后续错误/重复/compaction 作为<b>观察性代理</b>。只有在随机分配下，才能把“强度变化”与“任务难度”分开；本轮的 counterfactual 重放无法做到这一点。</p>
+
+<h2 id="s12">12. 本研究不能回答的问题</h2>
+<ol>
+<li><b>更高目标强度是否带来更好的任务结果。</b>台账里没有“结果质量”的独立测量；错误数/重复数既是决策输入，也是结果代理，用它们评价强度会被同一信号污染。</li>
+<li><b>更高强度的成本代价。</b>没有按决策归因的 token 成本（cache 命中、重试、工具轮次都混在一起），无法计算“每提升一档多花多少钱”。</li>
+<li><b>用户主观感受。</b>没有对延迟、思考长度、输出风格的满意度信号。</li>
+<li><b>跨模型的等价性。</b>本台账里 Auto 实际只命中有限档位，映射到不同厂商档位名称后的行为没有观测。</li>
+<li><b>“正确”的 S 是多少。</b>历史数据里 S&gt;2 的档位没有样本；即使有，也需要结果侧的因果证据才能判断“+3 比 +2 好”。</li>
+<li><b>WorkBuddy 上的可迁移性。</b>无决策台账，无法验证 T；其信号分布只能说明“阈值需要重新标定”，不能说明“同一阈值可用”。</li>
+<li><b>长期稳定性。</b>样本集中在三天与一个任务族，任何一个季度的分布漂移都可能让本报告的绝对值失效；只有排序结论有一定外推价值。</li>
+</ol>
+<p class="note">以上第 1～3 条<b>必须</b>用实机 A/B 才能回答，且需要预先注册指标（例如“同任务成功率”“每任务 token”“人工接管率”），否则事后挑指标会重蹈“用决策时已知信号当结果”的覆辙。</p>
+
+<h2 id="s13">13. 复现步骤与产物</h2>
+<p>所有脚本只读、可重复运行；产物落在 <code>docs/research/2026-11-23-continuous-strength/</code> 下：</p>
+<pre><span class="c"># 1. 台账清点（读 3 个 profile 的 state.json，去重、分布、D2 边界）</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s1-inventory.mjs
+
+<span class="c"># 2. 原始会话头血缘（匹配 181/181，任务族哈希、父会话簇）</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s2-raw-meta.mjs
+
+<span class="c"># 3. 反事实引擎（723 候选，会话级 60/20/20 划分，重放对账）</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s3-counterfactual.mjs
+
+<span class="c"># 4. 分层 / 支持度 / 钳制 / 父会话聚类 bootstrap</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s4-strata.mjs
+
+<span class="c"># 5. 报告用数字（实现率、按 rung 钳制、通道重叠、尾部）</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s5-report-data.mjs
+
+<span class="c"># 6. Pareto 前沿与行为等价类</span>
+node docs/research/2026-11-23-continuous-strength/scripts/s6-pareto.mjs
+
+<span class="c"># 7.（可选）WorkBuddy 外部信号对照；只打印统计，不写本目录</span>
+node .tmp-effort/e-raw-wb.mjs</pre>
+<table>
+<thead><tr><th>产物</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>data/inventory.json</code></td><td>台账清点：计数、窗口、逐日、字段分布、D2 边界、ultra 检查</td></tr>
+<tr><td><code>data/raw-meta.json</code></td><td>会话头：根/子、父簇、任务族哈希、创建时间</td></tr>
+<tr><td><code>data/replay.json</code></td><td>逐行重放结果与 3 条不一致样本</td></tr>
+<tr><td><code>data/candidates.json</code> / <code>candidates.csv</code></td><td>723 个候选的完整指标（全部样本与三个划分）</td></tr>
+<tr><td><code>data/splits.json</code></td><td>会话→划分的映射（可复现）</td></tr>
+<tr><td><code>data/strata.json</code></td><td>分层、支持度、钳制分解、bootstrap、族留一</td></tr>
+<tr><td><code>data/report-data.json</code></td><td>实现率、按 rung 钳制、通道重叠、尾部支持</td></tr>
+<tr><td><code>data/pareto.json</code> / <code>classes.json</code></td><td>Pareto 前沿、行为等价类</td></tr>
+</tbody>
+</table>
+
+<p class="note">方法与限制的完整清单：①日志只有 20 条/会话、200 会话，76 个会话被截断；②briefVolume 存在 2× 语义（中位比 2.00），本轮按引擎实际输入建模；③D2 的舍入只影响 0.11%，但方向是“重放器高估”；④11-13 的 1,731 条决策同属一个父会话，已用父簇 bootstrap 处理；⑤三个宿主中只有 desktop 有统计量；⑥所有“结果”指标均为观察性，不是因果。</p>
+
+</main>
+</body>
+</html>

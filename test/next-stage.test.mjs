@@ -188,6 +188,18 @@ test('NEXT net strength: frugal is composed before the hard ceiling, not applied
   assert.equal(cheap.targetRank, 3, 'with no positive evidence the same frugal signal still saves one rank')
 })
 
+test('NEXT net strength: frugal is also composed before the trivial lift cap', () => {
+  const decision = decideEffort(normalizePolicyConfig({}), {
+    originClass: 'trivial',
+    briefVolume: 5000,
+    toolVolume: 200000,
+    frugal: true,
+    frugalWhy: 'subagent',
+  })
+  assert.equal(decision.targetRank, 3,
+    'trivial origin 2 + positive lift 2 - frugal 1 = 3; capping the positive lift first would incorrectly produce 2')
+})
+
 test('NEXT cleanup: test-only client helpers are no longer public production exports', () => {
   assert.equal(Object.hasOwn(pollGuard, 'updateHint'), false)
   assert.equal(Object.hasOwn(ids, 'sessionIdFromUrl'), false)

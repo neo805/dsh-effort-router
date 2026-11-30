@@ -108,6 +108,17 @@ interface RootState {
   anchorIds: WeakMap<HTMLElement, string | null>
   captions: WeakMap<HTMLElement, HTMLElement>
   rafId: number | undefined
+  /** A ledger change landed while the document was hidden: repaint on wake. */
+  dirty: boolean
+  /** The session changed while hidden: drop the old captions before repaint. */
+  clearPending: boolean
+  /** A row left the ledger: the next row inserted must be read at once. */
+  pruned: boolean
+}
+
+/** Hidden documents own no work: no timers, no requests, no row scans. */
+function isHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
 }
 
 /** The conversation root a ledger row belongs to (nearest ancestor). */
@@ -370,6 +381,10 @@ export function startTrajectoryDecorator(): () => void {
   /** Queue rows already under this root (initial paint, table changes). */
   const registerRows = (st: RootState) => {
     if (stopped || st.stopped) return
+    if (isHidden()) {
+      st.dirty = true
+      return
+    }
     for (const tr of rowsOf(st.root)) st.pendingRows.add(tr)
     scheduleFrame(st)
   }
@@ -413,6 +428,7 @@ export function startTrajectoryDecorator(): () => void {
     if (stopped || st.stopped) return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     if (!hasTrajectoryRows(st)) return
+    st.pruned = false
     st.loadId += 1
     const loadId = st.loadId
     const token = st.guard.snapshot()
@@ -451,17 +467,27 @@ export function startTrajectoryDecorator(): () => void {
     } catch {
       // The route is best-effort; a failed poll keeps the last known state.
     } finally {
-      if (st.controller === controller) {
+      // Ownership is a load generation, not controller identity: a build
+      // without AbortController has no signal to compare, so an old finally
+      // would otherwise release the newer single-flight and arm a second
+      // trailing timer. Only the run that still owns loadId may settle.
+      if (st.loadId === loadId) {
         st.controller = null
         st.polling = false
+        schedulePoll(st)
       }
-      schedulePoll(st)
     }
   }
 
   /** Start an immediate poll for one root (initial paint / new rows). */
   const wakeRoot = (st: RootState) => {
     if (stopped || st.stopped || st.polling) return
+    if (isHidden()) {
+      // Waking would scan rows and open a request nobody can see; remember
+      // the dirtiness and let the visibility handler coalesce one resume.
+      st.dirty = true
+      return
+    }
     if (!hasTrajectoryRows(st)) return
     if (st.timer !== undefined) {
       clearTimeout(st.timer)
@@ -476,6 +502,13 @@ export function startTrajectoryDecorator(): () => void {
     st.sessionId = id
     st.guard.updateSession(id)
     stopPoll(st)
+    if (isHidden()) {
+      // Drop the previous session's chips on wake, but do not scan the ledger
+      // for a table the user cannot see yet.
+      st.clearPending = true
+      st.dirty = true
+      return
+    }
     clearCaptions(st)
     registerRows(st)
     wakeRoot(st)
@@ -504,6 +537,10 @@ export function startTrajectoryDecorator(): () => void {
     // cache and grows a second chip.
     shedRow(st, tr)
     st.anchorIds.delete(tr)
+    // The ledger lost a row this root had painted: whatever appears next is a
+    // re-insertion whose caption was surrendered above, so it must be read
+    // immediately instead of waiting out the trailing poll.
+    st.pruned = true
   }
 
   const pruneTree = (st: RootState, el: HTMLElement) => {
@@ -554,7 +591,16 @@ export function startTrajectoryDecorator(): () => void {
         pruneTree(st, node as HTMLElement)
       }
     }
-    if (rowsAdded) wakeRoot(st)
+    // New rows only mark the root dirty: the trailing poll timer already owns
+    // the next scan and request, so streaming must not add a request or rescan
+    // the whole ledger for every appended row. A row that comes back after a
+    // prune is the exception — its caption was surrendered, so read it now.
+    if (rowsAdded) {
+      if (st.pruned) {
+        st.pruned = false
+        wakeRoot(st)
+      } else schedulePoll(st)
+    }
     scheduleFrame(st)
   }
 
@@ -623,6 +669,9 @@ export function startTrajectoryDecorator(): () => void {
       anchorIds: new WeakMap<HTMLElement, string | null>(),
       captions: new WeakMap<HTMLElement, HTMLElement>(),
       rafId: undefined,
+      dirty: false,
+      clearPending: false,
+      pruned: false,
     }
     st.guard.updateSession(id)
     states.set(root, st)
@@ -654,11 +703,24 @@ export function startTrajectoryDecorator(): () => void {
   // would have been skipped.
   const onVisibilityChange = () => {
     if (stopped) return
-    if (document.visibilityState === 'hidden') {
+    if (isHidden()) {
       for (const st of states.values()) stopPoll(st)
       return
     }
-    for (const st of states.values()) wakeRoot(st)
+    for (const st of states.values()) {
+      if (st.stopped) continue
+      // One resume per live root: replay the deferred session clear, then the
+      // deferred repaint, then the single request that owns the next cycle.
+      if (st.clearPending) {
+        st.clearPending = false
+        clearCaptions(st)
+      }
+      if (st.dirty) {
+        st.dirty = false
+        registerRows(st)
+      }
+      wakeRoot(st)
+    }
   }
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange)

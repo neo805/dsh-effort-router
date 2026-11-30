@@ -37,13 +37,56 @@ function finiteOrThrow(value, what) {
  * Per-arm summary of prospective observations. Censored rows count as
  * assignments but never as trials: "no tool call" is missing evidence, not a
  * clean success. Intensity uses every assignment that actually ran.
+ *
+ * Strict on purpose: the offline report is evidence for a scheduling change, so
+ * a malformed row (unknown status, non-finite / fractional / negative counter,
+ * errors without calls, censored rows carrying evidence, a status that
+ * contradicts its counters) aborts the report instead of being coerced into a
+ * nicer-looking number.
  */
+const STATUSES = Object.freeze(['clean', 'error', 'censored', 'severe', 'hard-violation'])
+
+function counterOf(row, field) {
+  const raw = row[field]
+  if (raw === undefined || raw === null) return 0
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+    throw new Error(field + ' must be a finite non-negative integer')
+  }
+  return n
+}
+
 export function summarizeQualityOutcomes(rows) {
   if (!Array.isArray(rows)) throw new Error('rows must be an array')
   const out = {}
   for (const row of rows) {
     if (!row || typeof row !== 'object') throw new Error('quality row must be an object')
+    const status = row.status
+    if (!STATUSES.includes(status)) throw new Error('unknown quality status "' + String(status) + '"')
     const arm = typeof row.arm === 'string' && row.arm ? row.arm : 'unknown'
+    const toolCalls = counterOf(row, 'toolCalls')
+    const toolErrors = counterOf(row, 'toolErrors')
+    const severeFailures = counterOf(row, 'severeFailures')
+    const hardViolations = counterOf(row, 'hardViolations')
+    if (toolErrors > toolCalls) throw new Error('toolErrors cannot exceed toolCalls')
+    if ((severeFailures > 0 || hardViolations > 0) && toolCalls === 0) {
+      throw new Error('severe/hard outcomes need at least one tool call')
+    }
+    if (status === 'censored') {
+      if (toolCalls !== 0 || toolErrors !== 0 || severeFailures !== 0 || hardViolations !== 0) {
+        throw new Error('a censored outcome cannot carry evidence')
+      }
+    } else if (status === 'clean') {
+      if (toolCalls === 0 || toolErrors !== 0 || severeFailures !== 0 || hardViolations !== 0) {
+        throw new Error('a clean outcome must have calls and no failures')
+      }
+    } else if (status === 'error') {
+      if (toolErrors === 0) throw new Error('an error outcome must record a tool error')
+    } else if (status === 'severe') {
+      if (severeFailures === 0) throw new Error('a severe outcome must record a severe failure')
+    } else if (status === 'hard-violation') {
+      if (hardViolations === 0) throw new Error('a hard-violation outcome must record a violation')
+    }
     if (!out[arm]) {
       out[arm] = {
         assignments: 0, trials: 0, errors: 0, censored: 0,
@@ -57,16 +100,16 @@ export function summarizeQualityOutcomes(rows) {
     if (!Number.isFinite(rank)) throw new Error('actualRank must be a finite number')
     bucket.actualRankSum += rank
     bucket.intensityCount += 1
-    if (row.status === 'censored') {
+    if (status === 'censored') {
       bucket.censored += 1
       continue
     }
     bucket.trials += 1
-    if (row.status === 'error' || row.status === 'severe' || row.status === 'hard-violation') bucket.errors += 1
-    if (row.status === 'severe') bucket.severeFailures += 1
-    if (row.status === 'hard-violation') bucket.hardViolations += 1
-    if (row.severeFailures !== undefined) bucket.severeFailures += finiteOrThrow(row.severeFailures, 'severeFailures')
-    if (row.hardViolations !== undefined) bucket.hardViolations += finiteOrThrow(row.hardViolations, 'hardViolations')
+    if (status === 'error' || status === 'severe' || status === 'hard-violation') bucket.errors += 1
+    // Count each severe/hard outcome ONCE. The status and the counter describe
+    // the same result, so adding them would double the veto evidence.
+    bucket.severeFailures += Math.max(status === 'severe' ? 1 : 0, severeFailures)
+    bucket.hardViolations += Math.max(status === 'hard-violation' ? 1 : 0, hardViolations)
   }
   for (const bucket of Object.values(out)) {
     bucket.meanActualRank = bucket.intensityCount > 0 ? bucket.actualRankSum / bucket.intensityCount : null
@@ -183,22 +226,38 @@ function meanOf(bucket) {
 
 /**
  * Compare two arm summaries. Returns the decision plus the evidence behind it.
- * `source: 'replay'` is rejected as non-counterfactual before any arithmetic.
+ *
+ * `source` is validated, because the word "source" is the whole difference
+ * between counterfactual evidence and a story: a replay has no candidate arm at
+ * all, a shadow run never scheduled the candidate, and an experiment whose
+ * windows all closed without a single tool call has no trials either. All three
+ * report `comparable: false` and keep the baseline.
  */
+export const EVIDENCE_SOURCES = Object.freeze(['prospective', 'replay', 'shadow'])
+
 export function compareQualityArms({ baseline, candidate, margin = EQUIVALENCE_MARGIN, source = 'prospective' } = {}) {
   if (!baseline || !candidate) throw new Error('compareQualityArms needs both baseline and candidate summaries')
+  if (!EVIDENCE_SOURCES.includes(source)) {
+    throw new Error('unsupported evidence source "' + String(source) + '"')
+  }
   if (!Number.isFinite(margin) || margin <= 0 || margin >= 1) {
     throw new Error('margin must be a finite probability in (0, 1)')
   }
   for (const bucket of [baseline, candidate]) {
-    finiteOrThrow(bucket.trials ?? 0, 'trials')
-    finiteOrThrow(bucket.errors ?? 0, 'errors')
-    if ((bucket.errors ?? 0) > (bucket.trials ?? 0)) throw new Error('errors cannot exceed trials')
+    const trials = finiteOrThrow(bucket.trials ?? 0, 'trials')
+    const errors = finiteOrThrow(bucket.errors ?? 0, 'errors')
+    if (!Number.isInteger(trials) || !Number.isInteger(errors)) {
+      throw new Error('trials and errors must be integers')
+    }
+    if (errors > trials) throw new Error('errors cannot exceed trials')
+    if ((bucket.severeFailures ?? 0) > 0 && trials === 0) {
+      throw new Error('safety evidence requires at least one trial')
+    }
   }
   const baseMean = meanOf(baseline)
   const candMean = meanOf(candidate)
   const result = {
-    comparable: source !== 'replay',
+    comparable: source === 'prospective',
     equivalent: false,
     equivalenceProbability: 0,
     decision: 'baseline',
@@ -208,12 +267,20 @@ export function compareQualityArms({ baseline, candidate, margin = EQUIVALENCE_M
     candidate: { meanActualRank: candMean, trials: candidate.trials ?? 0, errors: candidate.errors ?? 0 },
   }
 
-  if (source === 'replay') {
+  if (source !== 'prospective') {
     result.reason = 'no-counterfactual'
     return result
   }
   if ((candidate.severeFailures ?? 0) > 0 || (candidate.hardViolations ?? 0) > 0) {
     result.reason = 'safety-veto'
+    return result
+  }
+  // Nothing but closed, evidence-free windows on BOTH sides: there is no
+  // counterfactual to compare, and a prior-only posterior must not be dressed
+  // up as a measured equivalence.
+  if ((baseline.trials ?? 0) === 0 && (candidate.trials ?? 0) === 0) {
+    result.comparable = false
+    result.reason = 'no-counterfactual'
     return result
   }
 
@@ -229,6 +296,9 @@ export function compareQualityArms({ baseline, candidate, margin = EQUIVALENCE_M
   const candidateBetterProbability = integrateAgainstBeta((x) => betaCdf(x, ac, bc) * pdfBase(x), ab, bb)
   result.equivalenceProbability = equivalenceProbability
 
+  // Ordinary-error equivalence is a GATE, not a leaderboard: a candidate with
+  // fewer errors but a wider posterior (or a real improvement) is not accepted.
+  // Quality first, efficiency second — and only inside the margin.
   if (equivalenceProbability >= EQUIVALENCE_CONFIDENCE) {
     result.equivalent = true
     if (baseMean !== null && candMean !== null && candMean < baseMean) {
@@ -241,12 +311,6 @@ export function compareQualityArms({ baseline, candidate, margin = EQUIVALENCE_M
     }
     return result
   }
-  if (candidateBetterProbability >= EQUIVALENCE_CONFIDENCE) {
-    result.decision = 'candidate'
-    result.reason = 'lower-error'
-    result.candidateAccepted = true
-    return result
-  }
   if (1 - candidateBetterProbability >= EQUIVALENCE_CONFIDENCE) {
     result.decision = 'baseline'
     result.reason = 'higher-error'
@@ -254,4 +318,103 @@ export function compareQualityArms({ baseline, candidate, margin = EQUIVALENCE_M
   }
   result.reason = 'inconclusive'
   return result
+}
+
+const STRATA_KEY_FIELDS = Object.freeze(['modelHash', 'origin', 'subagent', 'budgetBand'])
+const WEIGHT_EPSILON = 1e-6
+
+/**
+ * Preregistered stratified comparison.
+ *
+ * Pooling Bernoulli counts across heterogeneous strata (different models, root
+ * vs subagent, different budget bands) would let Simpson's paradox decide the
+ * experiment. Instead every stratum is compared on its own terms, the caller's
+ * PRE-REGISTERED weights aggregate only the rates and the mean actual intensity,
+ * and any stratum that is inconclusive or unsafe keeps the overall baseline.
+ * The aggregate deliberately exposes no `errors`/`trials` counts: inventing them
+ * from weighted rates would manufacture evidence that was never observed.
+ */
+export function compareQualityStrata({ source = 'prospective', strata, margin = EQUIVALENCE_MARGIN } = {}) {
+  if (!EVIDENCE_SOURCES.includes(source)) {
+    throw new Error('unsupported evidence source "' + String(source) + '"')
+  }
+  if (!Array.isArray(strata) || strata.length === 0) throw new Error('strata must be a non-empty array')
+  let weightSum = 0
+  const rows = strata.map((stratum) => {
+    if (!stratum || typeof stratum !== 'object') throw new Error('strata entry must be an object')
+    const key = stratum.key
+    if (!key || typeof key !== 'object') throw new Error('strata entry is missing its identity key')
+    for (const field of STRATA_KEY_FIELDS) {
+      const expected = field === 'subagent' ? 'boolean' : 'string'
+      if (typeof key[field] !== expected || (expected === 'string' && !key[field])) {
+        throw new Error('strata identity requires ' + field)
+      }
+    }
+    const weight = Number(stratum.weight)
+    if (!Number.isFinite(weight) || weight <= 0) {
+      throw new Error('strata weight must be a finite positive number')
+    }
+    weightSum += weight
+    const comparison = compareQualityArms({
+      baseline: stratum.baseline, candidate: stratum.candidate, margin, source,
+    })
+    return {
+      key: {
+        modelHash: key.modelHash, origin: key.origin,
+        subagent: key.subagent, budgetBand: key.budgetBand,
+      },
+      weight,
+      comparison,
+    }
+  })
+  if (Math.abs(weightSum - 1) > WEIGHT_EPSILON) {
+    throw new Error('strata weights must sum to 1 (got ' + weightSum + ')')
+  }
+
+  let baselineErrorRate = 0
+  let candidateErrorRate = 0
+  let baselineMeanActualRank = 0
+  let candidateMeanActualRank = 0
+  let ratesAvailable = true
+  let ranksAvailable = true
+  for (const row of rows) {
+    const base = row.comparison.baseline
+    const cand = row.comparison.candidate
+    if (base.trials > 0 && cand.trials > 0) {
+      baselineErrorRate += row.weight * (base.errors / base.trials)
+      candidateErrorRate += row.weight * (cand.errors / cand.trials)
+    } else {
+      ratesAvailable = false
+    }
+    if (base.meanActualRank !== null && cand.meanActualRank !== null) {
+      baselineMeanActualRank += row.weight * base.meanActualRank
+      candidateMeanActualRank += row.weight * cand.meanActualRank
+    } else {
+      ranksAvailable = false
+    }
+  }
+  const round = (value) => Number(value.toFixed(6))
+  const comparable = rows.every((row) => row.comparison.comparable)
+  const anySafetyVeto = rows.some((row) => row.comparison.reason === 'safety-veto')
+  const allCandidate = rows.every((row) => row.comparison.decision === 'candidate')
+  let reason = 'inconclusive'
+  if (!comparable) reason = 'no-counterfactual'
+  else if (anySafetyVeto) reason = 'safety-veto'
+  else if (allCandidate) reason = 'equivalent-lower-intensity'
+  const decision = comparable && allCandidate && !anySafetyVeto ? 'candidate' : 'baseline'
+
+  return {
+    source,
+    comparable,
+    strata: rows,
+    overall: {
+      comparable,
+      decision,
+      reason,
+      baselineErrorRate: ratesAvailable ? round(baselineErrorRate) : null,
+      candidateErrorRate: ratesAvailable ? round(candidateErrorRate) : null,
+      baselineMeanActualRank: ranksAvailable ? round(baselineMeanActualRank) : null,
+      candidateMeanActualRank: ranksAvailable ? round(candidateMeanActualRank) : null,
+    },
+  }
 }
